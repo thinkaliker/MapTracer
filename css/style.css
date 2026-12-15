@@ -228,6 +228,14 @@ body {
   height: 15px;
 }
 
+/* Basecoat isolates each button group's stacking, which traps its tooltips under whatever comes
+   next (the row or toolbar below). Lift the group while it's hovered or focused. */
+.button-group:hover,
+.button-group:focus-within {
+  position: relative;
+  z-index: 30;
+}
+
 
 .run-speed {
   gap: 10px;
@@ -275,6 +283,13 @@ body {
 
 #engine-switch.is-off {
   opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+/* Undim while pointed at, or the tooltip fades with the buttons. */
+#engine-switch.is-off:hover,
+#engine-switch.is-off:focus-within {
+  opacity: 1;
 }
 
 .toolbar {
