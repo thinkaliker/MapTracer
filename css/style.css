@@ -1150,10 +1150,27 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* A fixed-height preview the image scales down into, so tall sizes (portrait, story) can't
+     spill over the options below it. */
+  .export-preview {
+    height: min(42vh, 380px);
+    min-height: 0;
+  }
+
+  .export-preview canvas {
+    max-height: calc(min(42vh, 380px) - 24px); /* the box's height less its padding */
+  }
+
   .export-options {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .export-options {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .wp-del,
