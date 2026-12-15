@@ -94,6 +94,8 @@
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="loop" type="button" data-icon="loop" data-tooltip="Close the loop" data-side="bottom" aria-label="Close the loop back to the start"></button>
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="outback" type="button" data-icon="outback" data-tooltip="Out and back" data-side="bottom" aria-label="Out and back: return the way you came"></button>
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="fit" type="button" data-icon="fit" data-tooltip="Zoom to route" data-side="bottom" aria-label="Zoom to route"></button>
+          <button class="btn" data-variant="ghost" data-size="icon-sm" id="open-gpx" type="button" data-open-gpx data-icon="upload" data-tooltip="Open a GPX file" data-side="bottom" aria-label="Open a GPX file"></button>
+          <input type="file" id="gpx-file" accept=".gpx,application/gpx+xml" hidden />
           <span class="spacer"></span>
           <div class="button-group" role="group" aria-label="Units">
             <button type="button" class="btn" data-size="sm" data-units="metric" data-tooltip="Kilometres and metres" data-side="bottom">km</button>
@@ -116,6 +118,7 @@
           </svg>
           <p><strong>Click the map</strong> to drop your first waypoint.</p>
           <p>Keep clicking to add more, in order. Segments run straight, or along paths with <em>Follow paths</em> on.</p>
+          <p>Or <button class="btn" data-variant="link" data-size="sm" type="button" data-open-gpx>open a GPX file</button> to edit it, or drop one here.</p>
         </div>
 
         <footer class="actions">
@@ -209,6 +212,7 @@
           <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
           <li><strong>Follow paths</strong> makes segments follow OpenStreetMap ways for the chosen mode instead of running straight. The small segment badge under each waypoint (straight line or winding path) switches just that segment, for example to cut across a field. A segment whose path would be a big detour starts out straight: that usually means a crossing or path is missing from the map. Click its badge to follow paths anyway.</li>
           <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
+          <li><strong>Open a GPX file</strong> with the upload button, or drop it on the page, to edit it. A recorded track is simplified to as few waypoints as keep within a few metres of it; a file exported from MapTracer reopens exactly as it was.</li>
           <li><kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> undoes, <kbd class="kbd">Shift</kbd> + <kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> redoes, <kbd class="kbd">Delete</kbd> removes the selected waypoint.</li>
         </ul>
         <h3>Walk, run, bike or car</h3>
@@ -311,6 +315,8 @@
         <button class="btn dialog-close" data-variant="ghost" data-size="icon-sm" type="button" data-close data-icon="x" aria-label="Close"></button>
       </div>
     </dialog>
+
+    <div class="drop-hint" id="drop-hint" hidden><div>Drop a GPX file to open it</div></div>
 
     <ol id="toaster" class="toaster" role="list" aria-label="Notifications" data-align="end"></ol>
   </body>

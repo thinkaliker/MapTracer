@@ -15,6 +15,8 @@ import {
 import { niceStep } from '../js/profile.js';
 import { durationParts, routeMode, speedFor, timeAt, timeline } from '../js/pace.js';
 import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
+import { prepareImport } from '../js/gpx.js';
+import { simplify } from '../js/geo.js';
 
 let passed = 0;
 const tests = [];
@@ -329,6 +331,77 @@ test('in-browser routing: walking takes the sidewalk, driving the road', async (
   assert.ok((await routeLocal(b, a, 'walk')).path.length >= 2);
   // Too far apart for the page to download.
   await assert.rejects(routeLocal({ lat: 0, lng: 0 }, { lat: 0.5, lng: 0.5 }, 'walk'), /too far apart/);
+});
+
+// Distance in metres from p to the polyline through `line` (flat approximation, fine at this scale).
+function offLine(p, line) {
+  const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
+  const ky = 110540;
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const ax = (line[i - 1].lng - p.lng) * kx;
+    const ay = (line[i - 1].lat - p.lat) * ky;
+    const dx = (line[i].lng - p.lng) * kx - ax;
+    const dy = (line[i].lat - p.lat) * ky - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
+// A wiggly 3,000-point "recorded" track, about 25 km long.
+function recordedTrack() {
+  let seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pts = [];
+  let lat = 32.8;
+  let lng = -117.05;
+  let heading = 0;
+  for (let i = 0; i < 3000; i++) {
+    pts.push({ lat, lng, name: '' });
+    heading += (rnd() - 0.5) * 0.3 + (i % 400 < 200 ? 0.01 : -0.01);
+    lat += (8 * Math.cos(heading)) / 111000;
+    lng += (8 * Math.sin(heading)) / 93500;
+  }
+  return pts;
+}
+
+test('simplify: straight lines collapse, kept points stay, nothing strays past the tolerance', () => {
+  const line = Array.from({ length: 50 }, (_, i) => ({ lat: 0, lng: i * 0.001 }));
+  assert.deepEqual(simplify(line, 1), [0, 49]);
+  assert.deepEqual(simplify(line, 1, [20]), [0, 20, 49]);
+  const track = recordedTrack();
+  for (const tol of [2, 10, 50]) {
+    const kept = simplify(track, tol).map((i) => track[i]);
+    const worst = Math.max(...track.map((p) => offLine(p, kept)));
+    assert.ok(worst <= tol * 1.01, `tolerance ${tol}: ${worst.toFixed(2)} m`);
+  }
+});
+
+test('importing a recorded track: few waypoints, faithful, named places kept', () => {
+  const points = recordedTrack();
+  const named = [
+    { ...points[1234], lat: points[1234].lat + 0.0002, name: 'Viewpoint' }, // ~22 m off the line
+    { lat: 10, lng: 10, name: 'Far away' }, // not on this track: ignored
+  ];
+  const { points: out, tolerance } = prepareImport({ kind: 'track', points, named });
+  assert.ok(out.length <= 250 && out.length >= 10, `${out.length} waypoints`);
+  assert.ok(tolerance >= 2 && tolerance <= 20, `tolerance ${tolerance}`);
+  assert.ok(Math.max(...points.map((p) => offLine(p, out))) <= tolerance * 1.01);
+  assert.deepEqual(out.filter((p) => p.name).map((p) => p.name), ['Viewpoint']);
+  assert.deepEqual([out[0].lat, out.at(-1).lat], [points[0].lat, points.at(-1).lat]);
+});
+
+test('importing a route keeps every point and its name', () => {
+  const points = [
+    { lat: 1, lng: 1, name: 'A' },
+    { lat: 1, lng: 1.001, name: '' },
+    { lat: 1, lng: 1.002, name: 'C' }, // in line with the others: still kept, it's a planned stop
+  ];
+  const { points: out, tolerance } = prepareImport({ kind: 'route', points, named: [] });
+  assert.equal(tolerance, 0);
+  assert.deepEqual(out.map((p) => p.name), ['A', '', 'C']);
 });
 
 for (const [name, fn] of tests) {

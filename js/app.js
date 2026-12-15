@@ -20,7 +20,7 @@ import { computeProfile } from './elevation.js';
 import { drawProfile } from './profile.js';
 import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
 import { EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
-import { routeToGpx } from './gpx.js';
+import { parseGpx, prepareImport, routeToGpx } from './gpx.js';
 import { ICONS } from './icons.js';
 import { DEFAULT_MODE, DEFAULT_RUN_KMH, MODES, durationParts, formatDuration, routeMode, timeAt, timeline } from './pace.js';
 import {
@@ -269,7 +269,10 @@ map.on('click', (e) => {
   const list = $('#waypoints');
   list.scrollTop = list.scrollHeight;
 });
-map.on('zoomend', renderMidpoints);
+map.on('zoomend', () => {
+  renderMidpoints();
+  updateMarkerDensity();
+});
 map.on('moveend', () => {
   const c = map.getCenter();
   prefs.set('view', { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), zoom: map.getZoom() });
@@ -606,6 +609,23 @@ function renderMarkers() {
     markers.set(p.id, m);
     markerLayer.addLayer(m);
   });
+  updateMarkerDensity();
+}
+
+// Waypoints crowded together on screen show as small dots, so a dense route (an imported track, or
+// any route zoomed out) stays readable. The start, the end and the selected waypoint stay in full,
+// and a dot shows its number again on hover.
+const CROWDED_PX = 30;
+function updateMarkerDensity() {
+  const pts = state.points;
+  const n = pts.length;
+  const at = pts.map((p) => map.latLngToLayerPoint([p.lat, p.lng]));
+  const near = (i, j) => j >= 0 && j < n && at[i].distanceTo(at[j]) < CROWDED_PX;
+  pts.forEach((p, i) => {
+    const dot = markers.get(p.id)?.getElement()?.querySelector('.wp-dot');
+    const compact = i > 0 && i < n - 1 && p.id !== state.selectedId && (near(i, i - 1) || near(i, i + 1));
+    dot?.classList.toggle('is-compact', compact);
+  });
 }
 
 function endDrag() {
@@ -671,6 +691,7 @@ function select(id, { pan = false, scroll = false } = {}) {
     m.setZIndexOffset(pid === id ? 1000 : 0);
   }
   for (const li of $('#waypoints').children) li.classList.toggle('is-selected', Number(li.dataset.id) === id);
+  updateMarkerDensity();
   const p = state.points[indexOfId(id)];
   if (!p) return;
   if (pan && !map.getBounds().pad(-0.15).contains([p.lat, p.lng])) map.panTo([p.lat, p.lng]);
@@ -972,6 +993,14 @@ function applyHash(hash) {
     console.warn(err);
     toast('The route in this link couldn’t be read.');
   }
+  applyParsed(parsed);
+  resetHistory();
+  render();
+  return state.points.length > 0;
+}
+
+// Puts a parsed link's route and settings into the state (without redrawing).
+function applyParsed(parsed) {
   applyingHash = true;
   state.points = parsed
     ? parsed.points.map((p, i) => makePoint(p.lat, p.lng, parsed.names[i] || '', i > 0 && parsed.follow[i - 1], false))
@@ -990,10 +1019,7 @@ function applyHash(hash) {
   }
   applyingHash = false;
   $('#title').value = state.title;
-  resetHistory();
   syncUnits();
-  render();
-  return state.points.length > 0;
 }
 
 window.addEventListener('hashchange', () => {
@@ -1669,6 +1695,122 @@ if ('serviceWorker' in navigator) {
   const register = () => navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Offline support unavailable:', err));
   if (document.readyState === 'complete') register();
   else addEventListener('load', register);
+}
+
+/* ---------- opening GPX files ---------- */
+
+const MAX_GPX_BYTES = 50 * 1024 * 1024;
+
+// Replaces the route with the one in a GPX file, as one undoable step.
+async function openGpx(file) {
+  if (!file) return;
+  if (file.size > MAX_GPX_BYTES) return toast('That file is too large to open', { category: 'error' });
+  let gpx;
+  try {
+    gpx = parseGpx(await file.text());
+  } catch (err) {
+    return toast(`Couldn’t open ${file.name}`, { description: err.message, category: 'error' });
+  }
+  // Undo history covers waypoints and the title; the toast's Undo also puts back any settings
+  // the file changed (mode, and for MapTracer files units, router and map layers).
+  const before = { mode: state.mode, units: state.units, runKmh: state.runKmh, engine: state.engine, layer: state.layer, overlays: [...state.overlays] };
+  const undoAction = {
+    label: 'Undo',
+    run: () => {
+      Object.assign(state, { mode: before.mode, units: before.units, runKmh: before.runKmh, engine: before.engine });
+      setBaseLayer(before.layer);
+      setOverlays(before.overlays);
+      syncUnits();
+      undo();
+    },
+  };
+  openSidebar(false);
+
+  // A file MapTracer exported links back to the route it came from: reopen that exactly,
+  // with the segments that follow paths, the names and the settings.
+  if (/^MapTracer/.test(gpx.creator) && gpx.link.includes('#')) {
+    let parsed = null;
+    try {
+      parsed = parseHash(gpx.link.slice(gpx.link.indexOf('#')));
+    } catch {
+      /* fall back to reading the track */
+    }
+    if (parsed?.points.length) {
+      applyParsed(parsed);
+      commit();
+      fitRoute();
+      return toast(`Opened ${state.title || file.name}`, {
+        description: 'Restored from the MapTracer link saved in the file.',
+        action: undoAction,
+      });
+    }
+  }
+
+  const { points, tolerance } = prepareImport(gpx);
+  state.points = points.map((p) => makePoint(p.lat, p.lng, p.name, false, false));
+  state.title = gpx.title;
+  state.selectedId = null;
+  $('#title').value = state.title;
+  if (gpx.mode && gpx.mode !== state.mode) {
+    state.mode = gpx.mode;
+    prefs.set('mode', state.mode);
+  }
+  commit();
+  fitRoute();
+  const n = numberFormat(0).format;
+  let description =
+    gpx.kind === 'track'
+      ? tolerance && points.length < gpx.points.length
+        ? `${n(gpx.points.length)} track points became ${n(points.length)} waypoints, within ${formatDistance(tolerance, state.units)} of the original line.`
+        : `${n(points.length)} track points.`
+      : gpx.kind === 'route'
+        ? `${n(points.length)} route points.`
+        : `The file has no track or route, so its ${n(points.length)} waypoints were joined in order.`;
+  if (gpx.kind !== 'waypoints') description += ' Segments are straight; switch any of them to follow paths.';
+  const extra = gpx.tracks + gpx.routes - 1;
+  if (extra > 0) description += ` The file has ${extra} more track${extra === 1 ? '' : 's'} or route${extra === 1 ? '' : 's'}; this is the first.`;
+  toast(`Opened ${state.title || file.name}`, { description, action: undoAction, duration: 8000 });
+}
+
+const gpxInput = $('#gpx-file');
+for (const b of document.querySelectorAll('[data-open-gpx]')) b.addEventListener('click', () => gpxInput.click());
+gpxInput.addEventListener('change', () => {
+  openGpx(gpxInput.files[0]);
+  gpxInput.value = ''; // so choosing the same file again still opens it
+});
+
+// Drop a .gpx anywhere on the page.
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth++;
+  $('#drop-hint').hidden = false;
+});
+addEventListener('dragleave', (e) => {
+  if (hasFiles(e) && --dragDepth <= 0) {
+    dragDepth = 0;
+    $('#drop-hint').hidden = true;
+  }
+});
+addEventListener('dragover', (e) => {
+  if (hasFiles(e)) e.preventDefault();
+});
+addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  $('#drop-hint').hidden = true;
+  const file = [...e.dataTransfer.files].find((f) => /\.gpx$/i.test(f.name) || /gpx/.test(f.type)) || e.dataTransfer.files[0];
+  openGpx(file);
+});
+
+// Installed as an app, MapTracer can be chosen to open .gpx files (see file_handlers in the manifest).
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    const [handle] = params.files || [];
+    if (handle) openGpx(await handle.getFile());
+  });
 }
 
 /* ---------- dialogs, drawer, toast, keyboard ---------- */

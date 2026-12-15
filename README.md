@@ -32,6 +32,12 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide; or a GPX
   track for Garmin, Strava, Komoot and the like.
+- **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
+  installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
+  to the fewest waypoints that stay within a few metres of it, 2 m at first and looser only to
+  keep it under about 250; a route is taken point for point; named `<wpt>` places near the line
+  keep their names. Segments come in straight, so the shape is exact; switch any to follow paths.
+  A GPX exported by MapTracer reopens exactly, from the link saved inside it.
 - **Install it**: MapTracer is a PWA. Install it from the button in the panel (or your browser's
   Install / Add to Home Screen) and it opens offline and reopens the route you had last. Tiles,
   elevation and routing still need a connection.

@@ -183,3 +183,49 @@ export function formatElevation(m, units) {
   const u = UNITS[units];
   return `${numberFormat(0).format(m * u.elevPerM)} ${u.elev}`;
 }
+
+/**
+ * Douglas–Peucker simplification: the indexes of the points to keep so that the kept line stays
+ * within `tolerance` metres of every original point. Indexes in `keep` are always kept.
+ */
+export function simplify(points, tolerance, keep = []) {
+  const n = points.length;
+  if (n <= 2) return points.map((_, i) => i);
+  // Metres on a flat projection around the middle latitude: plenty for tolerances of a few metres.
+  const midLat = points[Math.floor(n / 2)].lat;
+  const kx = 111320 * Math.cos(midLat * RAD);
+  const ky = 110540;
+  const x = points.map((p) => p.lng * kx);
+  const y = points.map((p) => p.lat * ky);
+  const kept = new Uint8Array(n);
+  kept[0] = kept[n - 1] = 1;
+  for (const i of keep) if (i >= 0 && i < n) kept[i] = 1;
+  const spans = [];
+  let prev = 0;
+  for (let i = 1; i < n; i++) {
+    if (kept[i]) {
+      spans.push([prev, i]);
+      prev = i;
+    }
+  }
+  while (spans.length) {
+    const [a, b] = spans.pop();
+    const dx = x[b] - x[a];
+    const dy = y[b] - y[a];
+    const len2 = dx * dx + dy * dy;
+    let worst = -1;
+    let at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const t = len2 ? clamp(((x[i] - x[a]) * dx + (y[i] - y[a]) * dy) / len2, 0, 1) : 0;
+      const d = Math.hypot(x[a] + t * dx - x[i], y[a] + t * dy - y[i]);
+      if (d > worst) [worst, at] = [d, i];
+    }
+    if (worst > tolerance) {
+      kept[at] = 1;
+      spans.push([a, at], [at, b]);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < n; i++) if (kept[i]) out.push(i);
+  return out;
+}
