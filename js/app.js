@@ -979,10 +979,11 @@ function applyHash(hash) {
   state.title = parsed?.title || '';
   state.selectedId = null;
   if (parsed) {
-    if (parsed.units) state.units = parsed.units;
-    if (MODES[parsed.mode]) state.mode = parsed.mode;
-    if (parsed.runKmh) state.runKmh = parsed.runKmh;
-    if (ENGINES[parsed.engine]) state.engine = parsed.engine;
+    // A link's settings are its own: anything it leaves out is the default, whatever this browser prefers.
+    state.units = parsed.units;
+    state.mode = MODES[parsed.mode] ? parsed.mode : DEFAULT_MODE;
+    state.runKmh = parsed.runKmh;
+    state.engine = ENGINES[parsed.engine] ? parsed.engine : DEFAULT_ENGINE;
     if (state.points.length > 1) state.follow = state.points[state.points.length - 1].follow;
     setBaseLayer(LAYERS[parsed.layer] ? parsed.layer : DEFAULT_LAYER);
     setOverlays(parsed.overlays);

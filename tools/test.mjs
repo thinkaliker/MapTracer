@@ -104,6 +104,22 @@ test('segment flags survive any length, and are omitted when all straight', () =
   assert.deepEqual(parseHash('#r=' + encodePoints(straight)).follow, [false]); // older links
 });
 
+test('settings equal to their defaults are left out, and read back as defaults', () => {
+  const points = [{ lat: 1, lng: 2 }, { lat: 1.01, lng: 2.01 }];
+  const base = { points, title: '', overlays: [] };
+  const hash = buildHash({ ...base, units: 'metric', mode: 'walk', runKmh: 10, engine: 'osrm', layer: 'osm' });
+  assert.equal(hash, 'r=' + encodePoints(points));
+  const parsed = parseHash('#' + hash);
+  assert.deepEqual(
+    [parsed.units, parsed.mode, parsed.engine, parsed.layer, parsed.runKmh],
+    ['metric', 'walk', 'osrm', 'osm', 10],
+  );
+  assert.equal(buildHash({ ...base, units: 'metric', mode: 'run', runKmh: 10.04, engine: 'osrm', layer: 'osm' }), hash + '&m=run');
+  // Links from before defaults were dropped still read the same.
+  const old = parseHash(`#${hash}&e=local&u=mi&m=bike&l=topo`);
+  assert.deepEqual([old.units, old.mode, old.engine, old.layer], ['imperial', 'bike', 'local', 'topo']);
+});
+
 test('empty route gives an empty hash; foreign hashes are ignored', () => {
   assert.equal(buildHash({ points: [], title: '', units: 'metric', layer: 'osm', overlays: [] }), '');
   assert.equal(parseHash('#section-2'), null);

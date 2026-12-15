@@ -9,13 +9,29 @@
 //   n  waypoint names, each percent-encoded, comma-separated, trailing blanks dropped
 //   t  route title, percent-encoded
 //   f  which segments follow OSM ways: one bit per segment, packed six to a character in the
-//      same alphabet (omitted when every segment is a straight line)
-//   e  the router for segments that follow ways: osrm | local (chosen per route, so always kept)
+//      same alphabet
+//   e  the router for segments that follow ways: osrm | local
 //   u  units: km | mi
 //   m  mode of transport: walk | run | bike | car
 //   s  running speed on the flat, km/h (only with m=run)
 //   l  base layer key
 //   o  overlay keys, comma-separated
+//
+// Anything equal to its default (below) is left out to keep links short, and a missing key reads
+// back as that default, not as the viewer's own preference, so a link shows the same thing to
+// everyone. The defaults must therefore never change, or old links would change meaning.
+
+import { DEFAULT_LAYER } from './layers.js';
+import { DEFAULT_MODE, DEFAULT_RUN_KMH } from './pace.js';
+import { DEFAULT_ENGINE } from './routing.js';
+
+export const LINK_DEFAULTS = {
+  units: 'metric',
+  mode: DEFAULT_MODE, // walk
+  runKmh: DEFAULT_RUN_KMH, // 10
+  engine: DEFAULT_ENGINE, // osrm
+  layer: DEFAULT_LAYER, // osm
+};
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const INDEX = new Map([...ALPHABET].map((c, i) => [c, i]));
@@ -113,12 +129,14 @@ export function buildHash({ points, title, units, mode, runKmh, engine, layer, o
   // A point's `follow` describes the segment that arrives at it, so the first point has none.
   const follow = points.slice(1).map((p) => Boolean(p.follow));
   if (follow.some(Boolean)) parts.push('f=' + packBits(follow));
-  if (points.length > 1) parts.push('e=' + (engine || 'osrm'));
+  const d = LINK_DEFAULTS;
+  if (points.length > 1 && engine && engine !== d.engine) parts.push('e=' + engine);
   if (title) parts.push('t=' + encodeURIComponent(title));
-  parts.push('u=' + (units === 'imperial' ? 'mi' : 'km'));
-  if (mode) parts.push('m=' + mode);
-  if (mode === 'run' && runKmh) parts.push('s=' + Number(runKmh.toFixed(1)));
-  if (layer) parts.push('l=' + layer);
+  if (units === 'imperial') parts.push('u=mi');
+  if (mode && mode !== d.mode) parts.push('m=' + mode);
+  const speed = Number((runKmh || d.runKmh).toFixed(1));
+  if (mode === 'run' && speed !== d.runKmh) parts.push('s=' + speed);
+  if (layer && layer !== d.layer) parts.push('l=' + layer);
   if (overlays?.length) parts.push('o=' + overlays.join(','));
   return parts.join('&');
 }
@@ -126,7 +144,8 @@ export function buildHash({ points, title, units, mode, runKmh, engine, layer, o
 /**
  * Parses a fragment. Returns null when it holds no MapTracer route, otherwise
  * { points, names, follow, engine, title, units, mode, runKmh, layer, overlays }, where follow[i] is
- * whether the segment into point i + 1 follows OSM ways. Throws on a damaged route.
+ * whether the segment into point i + 1 follows OSM ways, and missing settings are their defaults.
+ * Throws on a damaged route.
  */
 export function parseHash(hash) {
   const raw = {};
@@ -141,12 +160,12 @@ export function parseHash(hash) {
     points,
     names: raw.n ? raw.n.split(',').map(decode) : [],
     follow: unpackBits(raw.f || '', points.length - 1),
-    engine: raw.e || null,
+    engine: raw.e || LINK_DEFAULTS.engine,
     title: raw.t ? decode(raw.t) : '',
-    units: raw.u === 'mi' ? 'imperial' : raw.u === 'km' ? 'metric' : null,
-    mode: raw.m || null,
-    runKmh: Number(raw.s) > 0 ? Number(raw.s) : null,
-    layer: raw.l || null,
+    units: raw.u === 'mi' ? 'imperial' : LINK_DEFAULTS.units,
+    mode: raw.m || LINK_DEFAULTS.mode,
+    runKmh: Number(raw.s) > 0 ? Number(raw.s) : LINK_DEFAULTS.runKmh,
+    layer: raw.l || LINK_DEFAULTS.layer,
     overlays: raw.o ? raw.o.split(',').filter(Boolean) : [],
   };
 }
