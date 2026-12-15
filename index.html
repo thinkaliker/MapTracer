@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>MapTracer</title>
+    <meta
+      name="description"
+      content="Draw your own route on OpenStreetMap, one waypoint at a time. Measure distance and elevation, then share it as a link, a picture or a GPX file. Runs entirely in your browser."
+    />
+    <meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121519" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="css/style.css" />
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="Route">
+        <header class="brand">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#d6246e" />
+            <polyline points="7,24 12,13 19,18 25,8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round" />
+            <circle cx="7" cy="24" r="2.8" fill="#fff" />
+            <circle cx="12" cy="13" r="2.2" fill="#fff" />
+            <circle cx="19" cy="18" r="2.2" fill="#fff" />
+            <circle cx="25" cy="8" r="2.8" fill="#fff" />
+          </svg>
+          <span class="brand-name">MapTracer</span>
+          <span class="spacer"></span>
+          <button class="icon-btn" id="help-btn" type="button" data-icon="help" title="How to use MapTracer" aria-label="How to use MapTracer"></button>
+          <button class="icon-btn mobile-only" id="sidebar-close" type="button" data-icon="x" aria-label="Close panel"></button>
+        </header>
+
+        <section class="route-head">
+          <input id="title" class="title-input" type="text" placeholder="Untitled route" maxlength="80" aria-label="Route name" spellcheck="false" autocomplete="off" />
+          <dl class="stats">
+            <div class="stat"><dt>Distance</dt><dd id="stat-dist">0.00<small>km</small></dd></div>
+            <div class="stat"><dt>Ascent</dt><dd id="stat-up">—</dd></div>
+            <div class="stat"><dt>Descent</dt><dd id="stat-down">—</dd></div>
+          </dl>
+        </section>
+
+        <div class="toolbar" role="toolbar" aria-label="Route tools">
+          <button class="icon-btn" id="undo" type="button" data-icon="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
+          <button class="icon-btn" id="redo" type="button" data-icon="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"></button>
+          <span class="sep" aria-hidden="true"></span>
+          <button class="icon-btn" id="reverse" type="button" data-icon="reverse" title="Reverse direction" aria-label="Reverse direction"></button>
+          <button class="icon-btn" id="loop" type="button" data-icon="loop" title="Close the loop back to the start" aria-label="Close the loop"></button>
+          <button class="icon-btn" id="outback" type="button" data-icon="outback" title="Out and back: return the way you came" aria-label="Out and back"></button>
+          <button class="icon-btn" id="fit" type="button" data-icon="fit" title="Zoom to route" aria-label="Zoom to route"></button>
+          <span class="spacer"></span>
+          <div class="segmented" role="group" aria-label="Units">
+            <button type="button" data-units="metric" title="Kilometres and metres">km</button>
+            <button type="button" data-units="imperial" title="Miles and feet">mi</button>
+          </div>
+        </div>
+
+        <div class="list-head">
+          <h2>Waypoints <span class="count" id="wp-count">0</span></h2>
+          <button class="text-btn" id="clear" type="button">Clear</button>
+        </div>
+        <ol class="waypoints" id="waypoints"></ol>
+        <div class="empty" id="empty">
+          <svg viewBox="0 0 120 64" aria-hidden="true">
+            <polyline points="10,52 42,18 74,40 110,12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 5" stroke-linejoin="round" />
+            <circle cx="10" cy="52" r="6" />
+            <circle cx="42" cy="18" r="5" />
+            <circle cx="74" cy="40" r="5" />
+            <circle cx="110" cy="12" r="6" />
+          </svg>
+          <p><strong>Click the map</strong> to drop your first waypoint.</p>
+          <p>Keep clicking to add more, in order. They're joined with straight lines and measured as you go: no snapping to roads.</p>
+        </div>
+
+        <footer class="actions">
+          <button class="btn primary" id="copy-link" type="button" data-icon="link">Copy link</button>
+          <button class="btn" id="export-image" type="button" data-icon="image">Image</button>
+          <button class="btn" id="export-gpx" type="button" data-icon="download">GPX</button>
+        </footer>
+      </aside>
+      <div class="scrim" id="scrim" hidden></div>
+
+      <main class="main">
+        <div id="map" class="map"></div>
+        <section class="profile" id="profile" aria-label="Elevation profile">
+          <header class="profile-head">
+            <button class="profile-toggle" id="profile-toggle" type="button" aria-expanded="true" aria-controls="profile-body">
+              <span class="chev" data-icon="chevron"></span>Elevation
+            </button>
+            <span class="profile-summary" id="profile-summary"></span>
+            <span class="spacer"></span>
+            <a class="profile-credit" href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a>
+          </header>
+          <div class="profile-body" id="profile-body">
+            <canvas id="profile-canvas"></canvas>
+            <div class="profile-tip" id="profile-tip" hidden></div>
+            <div class="profile-msg" id="profile-msg">
+              <span id="profile-msg-text"></span>
+              <button class="text-btn" id="profile-retry" type="button" hidden>Retry</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <dialog class="dialog dialog-wide" id="export-dialog" aria-labelledby="export-heading">
+      <div class="dialog-head">
+        <h2 id="export-heading">Export image</h2>
+        <button class="icon-btn" type="button" data-close data-icon="x" aria-label="Close"></button>
+      </div>
+      <div class="export-body">
+        <div class="export-preview">
+          <canvas id="export-canvas" width="1600" height="1000"></canvas>
+          <div class="export-busy" id="export-busy">Rendering…</div>
+        </div>
+        <form class="export-options" onsubmit="return false">
+          <fieldset>
+            <legend>Size</legend>
+            <label><input type="radio" name="exp-size" value="landscape" checked /> Landscape <small>1600 × 1000</small></label>
+            <label><input type="radio" name="exp-size" value="square" /> Square <small>1200 × 1200</small></label>
+            <label><input type="radio" name="exp-size" value="portrait" /> Portrait <small>1080 × 1350</small></label>
+            <label><input type="radio" name="exp-size" value="story" /> Story <small>1080 × 1920</small></label>
+          </fieldset>
+          <fieldset>
+            <legend>Include</legend>
+            <label><input type="checkbox" id="exp-stats" checked /> Title and stats</label>
+            <label><input type="checkbox" id="exp-profile" checked /> Elevation profile</label>
+            <label><input type="checkbox" id="exp-numbers" checked /> Waypoint numbers</label>
+            <label><input type="checkbox" id="exp-soften" /> Soften the map</label>
+          </fieldset>
+          <p class="hint">Map: <span id="exp-layer"></span>. Switch layers on the map to change it.</p>
+        </form>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" id="export-copy" type="button" data-icon="copy">Copy</button>
+        <button class="btn primary" id="export-download" type="button" data-icon="download">Download PNG</button>
+      </div>
+    </dialog>
+
+    <dialog class="dialog" id="help-dialog" aria-labelledby="help-heading">
+      <div class="dialog-head">
+        <h2 id="help-heading">How to use MapTracer</h2>
+        <button class="icon-btn" type="button" data-close data-icon="x" aria-label="Close"></button>
+      </div>
+      <div class="help">
+        <ul>
+          <li><strong>Click the map</strong> to add a waypoint to the end of the route. The pencil button on the map turns this off if you just want to look around.</li>
+          <li><strong>Drag a waypoint</strong> to move it. <strong>Right-click</strong> it, or use × in the list, to delete it.</li>
+          <li><strong>Click or drag the small dot</strong> halfway along a segment to insert a waypoint there.</li>
+          <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
+          <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd> undoes, <kbd>Shift</kbd> + <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd> redoes, <kbd>Delete</kbd> removes the selected waypoint.</li>
+        </ul>
+        <h3>Sharing</h3>
+        <p>
+          The page address always contains the whole route: waypoints, names, title, units and map layer. Bookmark it or send it to someone and
+          they'll see exactly what you drew. It's kept after the <code>#</code>, which browsers never send to a server, so nothing is uploaded or
+          stored anywhere.
+        </p>
+        <h3>Data</h3>
+        <p>
+          Maps © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, with styles
+          from OpenTopoMap, CyclOSM and HOT, imagery from Esri and trail overlays from Waymarked Trails. Elevation comes from the
+          <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> dataset (SRTM, USGS 3DEP, GMTED
+          and others), so it is approximate, typically to within a few metres. Distances are great-circle distances between waypoints. Place search
+          uses <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>.
+        </p>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

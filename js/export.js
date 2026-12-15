@@ -1,0 +1,309 @@
+// Renders the route as a shareable picture: map tiles, the route, and a panel with the title,
+// stats and elevation profile. Everything is drawn on a canvas in the browser.
+
+import { LAYERS, OVERLAYS, tileUrl } from './layers.js';
+import { clamp, cumulative, distanceParts, UNITS, numberFormat } from './geo.js';
+import { FONT, drawProfile } from './profile.js';
+
+export const EXPORT_SIZES = {
+  landscape: { w: 1600, h: 1000, label: 'Landscape' },
+  square: { w: 1200, h: 1200, label: 'Square' },
+  portrait: { w: 1080, h: 1350, label: 'Portrait' },
+  story: { w: 1080, h: 1920, label: 'Story' },
+};
+
+// The image is always light: it sits on light map tiles and is viewed out of context.
+const C = {
+  route: '#d6246e',
+  start: '#1f9d55',
+  end: '#1c2127',
+  ink: '#1c2127',
+  muted: '#6b7178',
+  panel: '#ffffff',
+  rule: '#e6e1d6',
+  mapBg: '#e9e6df',
+};
+const PROFILE_COLORS = {
+  line: C.route,
+  fillTop: 'rgba(214, 36, 110, 0.28)',
+  fillBottom: 'rgba(214, 36, 110, 0.04)',
+  grid: '#ece8df',
+  text: '#7a8087',
+  mark: '#9aa0a6',
+  hover: C.ink,
+  bg: C.panel,
+};
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+// Web Mercator at zoom 0, in 256-pixel world units.
+function project(lat, lng) {
+  const s = Math.sin((clamp(lat, -85.0511, 85.0511) * Math.PI) / 180);
+  return [((lng + 180) / 360) * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256];
+}
+
+function fitView(points, W, H, pad) {
+  const pr = points.map((p) => project(p.lat, p.lng));
+  const xs = pr.map((p) => p[0]);
+  const ys = pr.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const fits = [];
+  if (maxX > minX) fits.push(Math.log2((W - 2 * pad) / (maxX - minX)));
+  if (maxY > minY) fits.push(Math.log2((H - 2 * pad) / (maxY - minY)));
+  const z = clamp(Math.min(16, ...fits), 1, 17);
+  const k = 2 ** z;
+  return { z, k, left: ((minX + maxX) / 2) * k - W / 2, top: ((minY + maxY) / 2) * k - H / 2 };
+}
+
+function toCanvas(view, p) {
+  const [x, y] = project(p.lat, p.lng);
+  return [x * view.k - view.left, y * view.k - view.top];
+}
+
+function loadImage(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(null), 20000);
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null); // a missing tile leaves a gap rather than failing the export
+    };
+    img.src = url;
+  });
+}
+
+// Tiles at the integer zoom nearest the view's fractional zoom, scaled by at most √2 to fit.
+function loadTiles(def, view, W, H) {
+  const tz = clamp(Math.round(view.z), 0, def.maxNativeZoom);
+  const n = 2 ** tz;
+  const size = 256 * 2 ** (view.z - tz);
+  const jobs = [];
+  for (let ty = Math.floor(view.top / size); ty * size < view.top + H; ty++) {
+    if (ty < 0 || ty >= n) continue;
+    for (let tx = Math.floor(view.left / size); tx * size < view.left + W; tx++) {
+      // Rounded edges so neighbouring tiles meet without hairline seams.
+      const x0 = Math.round(tx * size - view.left);
+      const y0 = Math.round(ty * size - view.top);
+      const x1 = Math.round((tx + 1) * size - view.left);
+      const y1 = Math.round((ty + 1) * size - view.top);
+      jobs.push(loadImage(tileUrl(def, tz, mod(tx, n), ty)).then((img) => ({ img, x0, y0, w: x1 - x0, h: y1 - y0 })));
+    }
+  }
+  return Promise.all(jobs);
+}
+
+function drawRoute(ctx, points, view, s, numbers) {
+  const px = points.map((p) => toCanvas(view, p));
+  const lw = Math.max(4, Math.round(6 * s));
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (px.length > 1) {
+    const path = new Path2D();
+    px.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.lineWidth = lw + 6 * s;
+    ctx.stroke(path);
+    ctx.strokeStyle = C.route;
+    ctx.lineWidth = lw;
+    ctx.stroke(path);
+  }
+
+  const n = px.length;
+  const marker = (i) => {
+    const kind = i === 0 ? 'start' : i === n - 1 ? 'end' : 'mid';
+    const [x, y] = px[i];
+    const big = numbers || kind !== 'mid';
+    const r = (big ? (numbers ? 14 : 10) : 6) * s;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+    ctx.shadowBlur = 4 * s;
+    ctx.shadowOffsetY = 1 * s;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = kind === 'start' ? C.start : kind === 'end' ? C.end : '#ffffff';
+    ctx.fill();
+    ctx.restore();
+    ctx.lineWidth = 3 * s;
+    ctx.strokeStyle = kind === 'mid' ? C.route : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    if (numbers) {
+      const label = String(i + 1);
+      ctx.fillStyle = kind === 'mid' ? C.ink : '#ffffff';
+      ctx.font = `700 ${(label.length > 2 ? 10.5 : 13) * s}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y + 0.5 * s);
+    }
+  };
+  for (let i = 1; i < n - 1; i++) marker(i);
+  if (n > 1) marker(n - 1);
+  if (n) marker(0); // start on top, so a loop shows where it begins
+}
+
+function fitText(ctx, text, maxW) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return t + '…';
+}
+
+function drawCredits(ctx, credits, W, mapH, s) {
+  let size = 12 * s;
+  ctx.font = `${size}px ${FONT}`;
+  while (ctx.measureText(credits).width > W - 24 * s && size > 8) ctx.font = `${(size -= 0.5)}px ${FONT}`;
+  const tw = ctx.measureText(credits).width;
+  const padX = 7 * s;
+  const boxH = size + 8 * s;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.fillRect(W - tw - 2 * padX, mapH - boxH, tw + 2 * padX, boxH);
+  ctx.fillStyle = '#41464c';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(credits, W - padX, mapH - boxH / 2);
+}
+
+function drawStats(ctx, box, s, info) {
+  const { title, count, stats } = info;
+  let y = box.y;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = `700 ${36 * s}px ${FONT}`;
+  ctx.fillText(fitText(ctx, title, box.w), box.x, y);
+  y += 46 * s;
+  ctx.fillStyle = C.muted;
+  ctx.font = `${15 * s}px ${FONT}`;
+  ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · drawn with MapTracer`, box.x, y);
+  y += 38 * s;
+
+  const colW = box.w / stats.length;
+  stats.forEach(({ label, value, unit }, i) => {
+    const x = box.x + i * colW;
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 ${12.5 * s}px ${FONT}`;
+    ctx.fillText(label.toUpperCase(), x, y);
+    let vs = 30 * s;
+    const us = 16 * s;
+    const measure = () => {
+      ctx.font = `700 ${vs}px ${FONT}`;
+      const vw = ctx.measureText(value).width;
+      ctx.font = `600 ${us}px ${FONT}`;
+      return vw + 4 * s + ctx.measureText(unit).width;
+    };
+    while (measure() > colW - 12 * s && vs > 14 * s) vs -= 1;
+    ctx.fillStyle = C.ink;
+    ctx.font = `700 ${vs}px ${FONT}`;
+    ctx.textBaseline = 'alphabetic';
+    const base = y + 20 * s + vs;
+    ctx.fillText(value, x, base);
+    const vw = ctx.measureText(value).width;
+    ctx.fillStyle = C.muted;
+    ctx.font = `600 ${us}px ${FONT}`;
+    ctx.fillText(unit, x + vw + 4 * s, base);
+    ctx.textBaseline = 'top';
+  });
+}
+
+const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
+
+/**
+ * Draws the export into `canvas`. `elevation` is the computed profile, or null.
+ * options: { size, stats, profile, numbers, soften }
+ */
+export async function renderRouteImage(canvas, { points, title, units, layer, overlays, elevation, options }) {
+  const { w: W, h: H } = EXPORT_SIZES[options.size] || EXPORT_SIZES.landscape;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const s = Math.min(W, H) / 1000;
+  const pad = Math.round(40 * s);
+
+  const hasProfile = options.profile && elevation?.samples?.some((x) => x.e != null);
+  const wide = W / H > 1.3;
+  let bandH = 0;
+  let statsBox = null;
+  let profileBox = null;
+  if (options.stats && hasProfile && wide) {
+    bandH = Math.round(STATS_H * s + 2 * pad);
+    statsBox = { x: pad, w: Math.round(W * 0.38) };
+    profileBox = { x: statsBox.x + statsBox.w + pad, w: W - statsBox.w - 3 * pad, h: bandH - 2 * pad + 8 * s };
+  } else if (options.stats && hasProfile) {
+    const profH = Math.round(H * 0.15);
+    bandH = Math.round(STATS_H * s + profH + 2.6 * pad);
+    statsBox = { x: pad, w: W - 2 * pad };
+    profileBox = { x: pad, w: W - 2 * pad, h: profH, below: true };
+  } else if (options.stats) {
+    bandH = Math.round(STATS_H * s + 2 * pad);
+    statsBox = { x: pad, w: W - 2 * pad };
+  } else if (hasProfile) {
+    bandH = Math.round(H * (wide ? 0.2 : 0.17) + 2 * pad);
+    profileBox = { x: pad, w: W - 2 * pad, h: bandH - 2 * pad };
+  }
+  const mapH = H - bandH;
+
+  // Map.
+  ctx.fillStyle = C.mapBg;
+  ctx.fillRect(0, 0, W, mapH);
+  const view = fitView(points, W, mapH, Math.round(Math.min(W, mapH) * 0.09 + 24 * s));
+  const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
+  const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, mapH);
+  ctx.clip();
+  ctx.imageSmoothingQuality = 'high';
+  for (const tiles of tileSets) for (const t of tiles) if (t.img) ctx.drawImage(t.img, t.x0, t.y0, t.w, t.h);
+  if (options.soften) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(0, 0, W, mapH);
+  }
+  drawRoute(ctx, points, view, s, options.numbers);
+  ctx.restore();
+  drawCredits(ctx, [...new Set(defs.map((d) => d.credit))].join(' · '), W, mapH, s);
+
+  if (!bandH) return canvas;
+
+  // Panel.
+  ctx.fillStyle = C.panel;
+  ctx.fillRect(0, mapH, W, bandH);
+  ctx.fillStyle = C.rule;
+  ctx.fillRect(0, mapH, W, Math.max(1, s));
+
+  if (statsBox) {
+    const cum = cumulative(points);
+    const dist = distanceParts(cum[cum.length - 1] || 0, units);
+    const stats = [{ label: 'Distance', ...dist }];
+    if (elevation?.max != null) {
+      const u = UNITS[units];
+      const elev = (m) => ({ value: numberFormat(0).format(m * u.elevPerM), unit: u.elev });
+      stats.push({ label: 'Ascent', ...elev(elevation.up) }, { label: 'Descent', ...elev(elevation.down) });
+      stats.push({ label: 'High point', ...elev(elevation.max) });
+    }
+    drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, stats });
+  }
+  if (profileBox) {
+    const y = profileBox.below ? mapH + pad + STATS_H * s + 0.6 * pad : mapH + pad - 4 * s;
+    drawProfile(ctx, {
+      x: profileBox.x,
+      y,
+      w: profileBox.w,
+      h: profileBox.h,
+      samples: elevation.samples,
+      marks: elevation.cum,
+      units,
+      colors: PROFILE_COLORS,
+      scale: 1.3 * s,
+    });
+  }
+  return canvas;
+}

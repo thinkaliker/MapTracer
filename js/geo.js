@@ -1,0 +1,186 @@
+// Geometry and unit formatting. Pure functions only (no DOM), so tools/test.mjs can run them in Node.
+
+export const EARTH_RADIUS_M = 6371008.8; // IUGG mean radius
+const RAD = Math.PI / 180;
+const MAX_LAT = 85.0511287798; // Web Mercator limit
+
+export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Great-circle distance between two {lat, lng} points, in metres. */
+export function haversine(a, b) {
+  const dLat = (b.lat - a.lat) * RAD;
+  const dLng = (b.lng - a.lng) * RAD;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Distance from the start to each point, in metres. */
+export function cumulative(points) {
+  const out = new Array(points.length);
+  let total = 0;
+  for (let i = 0; i < points.length; i++) {
+    if (i > 0) total += haversine(points[i - 1], points[i]);
+    out[i] = total;
+  }
+  return out;
+}
+
+const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (clamp(lat, -MAX_LAT, MAX_LAT) * RAD) / 2));
+const unMercY = (y) => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / RAD;
+
+/**
+ * The point a fraction t of the way from a to b, along the straight line the map
+ * actually draws (straight in Web Mercator), so markers placed with it sit on the line.
+ */
+export function interpolate(a, b, t) {
+  const ya = mercY(a.lat);
+  return { lat: unMercY(ya + (mercY(b.lat) - ya) * t), lng: a.lng + (b.lng - a.lng) * t };
+}
+
+/** The point d metres along the route. `cum` is cumulative(points). */
+export function pointAtDistance(points, cum, d) {
+  const last = points.length - 1;
+  if (last < 0) return null;
+  if (d <= 0 || last === 0) return { lat: points[0].lat, lng: points[0].lng };
+  if (d >= cum[last]) return { lat: points[last].lat, lng: points[last].lng };
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= d) lo = mid;
+    else hi = mid;
+  }
+  const span = cum[hi] - cum[lo];
+  return interpolate(points[lo], points[hi], span > 0 ? (d - cum[lo]) / span : 0);
+}
+
+/**
+ * Distances (metres) at which to sample elevation: evenly spaced, no closer than
+ * `minSpacing`, at most `maxSamples`, plus every waypoint so the profile's corners
+ * line up with them.
+ */
+export function sampleDistances(cum, maxSamples = 800, minSpacing = 10) {
+  const total = cum[cum.length - 1] || 0;
+  if (cum.length < 2 || total <= 0) return [];
+  const steps = Math.max(1, Math.min(maxSamples - 1, Math.ceil(total / minSpacing)));
+  const all = [];
+  for (let i = 0; i <= steps; i++) all.push((total * i) / steps);
+  all.push(...cum);
+  all.sort((a, b) => a - b);
+  const out = [];
+  for (const d of all) if (!out.length || d - out[out.length - 1] > 0.5) out.push(d);
+  return out;
+}
+
+/**
+ * Total ascent and descent. A change only counts once it exceeds `threshold`
+ * metres from the last counted level, which filters terrain-model noise the same
+ * way a GPS unit's barometric hysteresis does.
+ */
+export function climb(elevations, threshold = 3) {
+  let up = 0;
+  let down = 0;
+  let ref = null;
+  for (const e of elevations) {
+    if (e == null) continue;
+    if (ref == null) {
+      ref = e;
+      continue;
+    }
+    const d = e - ref;
+    if (d >= threshold) {
+      up += d;
+      ref = e;
+    } else if (d <= -threshold) {
+      down -= d;
+      ref = e;
+    }
+  }
+  return { up, down };
+}
+
+/** Elevation at distance d, linearly interpolated between samples ({d, e}). */
+export function elevationAt(samples, d) {
+  const n = samples.length;
+  if (!n) return null;
+  let lo = 0;
+  let hi = n - 1;
+  if (d <= samples[0].d) hi = 0;
+  else if (d >= samples[hi].d) lo = hi;
+  else {
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].d <= d) lo = mid;
+      else hi = mid;
+    }
+  }
+  const a = samples[lo];
+  const b = samples[hi];
+  if (a.e == null) return b.e;
+  if (b.e == null || lo === hi) return a.e;
+  const span = b.d - a.d;
+  return span > 0 ? a.e + ((b.e - a.e) * (d - a.d)) / span : a.e;
+}
+
+/** Average grade (rise / run) over a window centred on d. */
+export function gradeAt(samples, d) {
+  const total = samples.length ? samples[samples.length - 1].d : 0;
+  if (total <= 0) return null;
+  const half = Math.max(50, total / 100); // wide enough to smooth terrain-model noise
+  const a = clamp(d - half, 0, total);
+  const b = clamp(d + half, 0, total);
+  const ea = elevationAt(samples, a);
+  const eb = elevationAt(samples, b);
+  if (ea == null || eb == null || b - a < 1) return null;
+  return (eb - ea) / (b - a);
+}
+
+/* ---------- units ---------- */
+
+const FT_PER_M = 1 / 0.3048;
+
+export const UNITS = {
+  metric: { dist: 'km', distPerM: 1 / 1000, elev: 'm', elevPerM: 1, short: 'm', shortPerM: 1, shortBelowM: 1000 },
+  imperial: {
+    dist: 'mi',
+    distPerM: 1 / 1609.344,
+    elev: 'ft',
+    elevPerM: FT_PER_M,
+    short: 'ft',
+    shortPerM: FT_PER_M,
+    shortBelowM: 160.9344, // 0.1 mi
+  },
+};
+
+const formatters = new Map();
+export function numberFormat(digits) {
+  let f = formatters.get(digits);
+  if (!f) {
+    f = new Intl.NumberFormat(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    formatters.set(digits, f);
+  }
+  return f;
+}
+
+/** A route length split into number and unit, always in km or mi. */
+export function distanceParts(m, units) {
+  const u = UNITS[units];
+  const v = m * u.distPerM;
+  const digits = v < 100 ? 2 : v < 1000 ? 1 : 0;
+  return { value: numberFormat(digits).format(v), unit: u.dist };
+}
+
+/** A distance as text. With `auto`, short distances switch to m or ft. */
+export function formatDistance(m, units, { auto = true } = {}) {
+  const u = UNITS[units];
+  if (auto && m < u.shortBelowM) return `${numberFormat(0).format(m * u.shortPerM)} ${u.short}`;
+  const { value, unit } = distanceParts(m, units);
+  return `${value} ${unit}`;
+}
+
+export function formatElevation(m, units) {
+  const u = UNITS[units];
+  return `${numberFormat(0).format(m * u.elevPerM)} ${u.elev}`;
+}
