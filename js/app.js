@@ -12,12 +12,14 @@ import {
   formatElevation,
   gradeAt,
   haversine,
+  heightRuns,
   numberFormat,
   pointAtDistance,
 } from './geo.js';
 import { buildHash, encodePoints, parseHash } from './codec.js';
 import { computeProfile } from './elevation.js';
-import { drawProfile } from './profile.js';
+import { drawProfile, heightColor } from './profile.js';
+import { drawQr, makeQr } from './qr.js';
 import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
 import { EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
 import { parseGpx, prepareImport, routeToGpx } from './gpx.js';
@@ -240,11 +242,15 @@ new SearchControl().addTo(map);
 new ToolsControl().addTo(map);
 let scaleControl = null;
 
-// Route layers: a white casing under the coloured line keeps it legible on any base layer,
+// Route layers: a white casing under the colored line keeps it legible on any base layer,
 // and a wide invisible line on top makes it easy to hover.
 const casing = L.polyline([], { color: '#fff', weight: 8, opacity: 0.9, interactive: false }).addTo(map);
 const routeLine = L.polyline([], { color: ROUTE_COLOR, weight: 4, interactive: false }).addTo(map);
 const hitLine = L.polyline([], { color: '#000', opacity: 0, weight: 18, className: 'route-hit' }).addTo(map);
+// With "Color by elevation" on, the route again in short runs colored by elevation, over the plain line.
+const heightLayer = L.layerGroup().addTo(map);
+let heightColors = prefs.get('heightColors') === true;
+let heightKey = '';
 const midLayer = L.layerGroup().addTo(map);
 const markerLayer = L.layerGroup().addTo(map);
 const hoverMarker = L.circleMarker([0, 0], {
@@ -550,6 +556,7 @@ function renderRoute() {
   casing.setLatLngs(ll);
   routeLine.setLatLngs(ll);
   hitLine.setLatLngs(ll);
+  renderHeightColors();
   legLayer.clearLayers();
   for (let i = 1; i < state.points.length; i++) {
     const { kind } = legOf(i);
@@ -563,6 +570,22 @@ function renderRoute() {
     L.polyline([[a.lat, a.lng], [b.lat, b.lng]], style).addTo(legLayer);
   }
   syncRoutingCredit();
+}
+
+// Colors the route by elevation once the profile for its current shape is in; until then (while a
+// waypoint is dragged, say) it shows plain.
+function renderHeightColors() {
+  const on = heightColors && elevReady() && elev.samples?.length > 1;
+  const key = on ? elev.key : '';
+  if (key === heightKey) return;
+  heightKey = key;
+  heightLayer.clearLayers();
+  if (!on) return;
+  for (const { t, points } of heightRuns(elev.points, elev.cum, elev.samples)) {
+    const ll = points.map((p) => [p.lat, p.lng]);
+    L.polyline(ll, { color: heightColor(t), weight: 4.5, opacity: 1, interactive: false }).addTo(heightLayer);
+  }
+  legLayer.eachLayer((l) => l.bringToFront()); // keep pending and failed segments' dashes visible
 }
 
 function markerIcon(i, n, selected) {
@@ -644,8 +667,8 @@ function renderMidpoints() {
   for (let i = 1; i < pts.length; i++) {
     const length = geom.wpCum[i] - geom.wpCum[i - 1];
     const lat = (pts[i - 1].lat + pts[i].lat) / 2;
-    const metresPerPixel = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 2 ** (map.getZoom() + 8);
-    if (length / metresPerPixel < 56) continue; // too short on screen to fit a handle
+    const metersPerPixel = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 2 ** (map.getZoom() + 8);
+    if (length / metersPerPixel < 56) continue; // too short on screen to fit a handle
     const mid = pointAtDistance(geom.line, geom.cum, geom.wpCum[i - 1] + length / 2);
     const { follow, auto } = pts[i]; // both halves of a split segment keep its kind
     const handle = L.marker([mid.lat, mid.lng], {
@@ -906,9 +929,9 @@ function startReorder(e, grip) {
 
   const listTop = listEl.getBoundingClientRect().top;
   const startScroll = listEl.scrollTop;
-  // Item centres in list-content coordinates, measured once before anything moves.
+  // Item centers in list-content coordinates, measured once before anything moves.
   const rects = items.map((el) => el.getBoundingClientRect());
-  const centres = rects.map((r) => r.top - listTop + startScroll + r.height / 2);
+  const centers = rects.map((r) => r.top - listTop + startScroll + r.height / 2);
   const slot = rects[1].top - rects[0].top || rects[from].height;
   const startY = e.clientY;
   let lastY = e.clientY;
@@ -921,8 +944,8 @@ function startReorder(e, grip) {
   const update = () => {
     const dy = lastY - startY + (listEl.scrollTop - startScroll);
     li.style.transform = `translateY(${dy}px)`;
-    const centre = centres[from] + dy;
-    to = centres.filter((c, j) => j !== from && c < centre).length;
+    const center = centers[from] + dy;
+    to = centers.filter((c, j) => j !== from && c < center).length;
     items.forEach((el, j) => {
       if (j === from) return;
       const shift = from < to && j > from && j <= to ? -slot : to < from && j >= to && j < from ? slot : 0;
@@ -1071,6 +1094,7 @@ function runElevation() {
       renderStats();
       renderListMetrics();
       renderProfile();
+      renderHeightColors();
     });
   return elevPromise;
 }
@@ -1139,27 +1163,35 @@ function renderProfile() {
       colors: themeColors(),
       hoverD: elevReady() ? hoverD : null,
       dim: !elevReady(),
+      heightColors,
     });
     if (!profileGeom && elevReady()) message = 'No elevation data for this area.';
   }
   $('#profile-msg').hidden = !message;
   $('#profile-msg-text').textContent = message;
   $('#profile-retry').hidden = elev.status !== 'error' || n < 2;
-  $('#profile-summary').textContent =
-    elevReady() && elev.min != null
-      ? `Low ${formatElevation(elev.min, state.units)} · High ${formatElevation(elev.max, state.units)}`
-      : '';
+  // In full, and in short for narrow screens (the stylesheet shows one).
+  const summary = $('#profile-summary');
+  if (elevReady() && elev.min != null) {
+    const u = UNITS[state.units];
+    const lo = numberFormat(0).format(elev.min * u.elevPerM);
+    summary.querySelector('.long').textContent = `Low ${formatElevation(elev.min, state.units)} · High ${formatElevation(elev.max, state.units)}`;
+    summary.querySelector('.short').textContent = `${lo}–${formatElevation(elev.max, state.units)}`;
+    summary.hidden = false;
+  } else summary.hidden = true;
 }
 
 function setHover(d) {
   if (!elevReady() || !(elev.samples.length > 1)) return;
   hoverD = clamp(d, 0, elev.cum[elev.cum.length - 1]);
   const p = pointAtDistance(elev.points, elev.cum, hoverD);
+  const e = elevationAt(elev.samples, hoverD);
+  const t = elev.max > elev.min ? (e - elev.min) / (elev.max - elev.min) : 0.5;
+  hoverMarker.setStyle({ fillColor: heightColors && e != null ? heightColor(t) : ROUTE_COLOR });
   hoverMarker.setLatLng([p.lat, p.lng]);
   if (!map.hasLayer(hoverMarker)) hoverMarker.addTo(map);
   renderProfile();
   const tip = $('#profile-tip');
-  const e = elevationAt(elev.samples, hoverD);
   const g = gradeAt(elev.samples, hoverD);
   tip.textContent = [
     formatDistance(hoverD, state.units, { auto: false }),
@@ -1209,6 +1241,15 @@ function setProfileOpen(open) {
 }
 $('#profile-toggle').addEventListener('click', () => setProfileOpen($('#profile').classList.contains('collapsed')));
 
+const heightToggle = $('#height-colors');
+heightToggle.checked = heightColors;
+heightToggle.addEventListener('change', () => {
+  heightColors = heightToggle.checked;
+  prefs.set('heightColors', heightColors);
+  renderHeightColors();
+  renderProfile();
+});
+
 new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true })).observe($('#map'));
 new ResizeObserver(() => renderProfile()).observe(profileBody);
 
@@ -1224,7 +1265,7 @@ function updateButtons() {
   $('#outback').disabled = n < 2;
   $('#fit').disabled = n < 1;
   $('#clear').disabled = n < 1;
-  for (const id of ['#copy-link', '#export-image', '#export-gpx']) $(id).disabled = n < 1;
+  for (const id of ['#copy-link', '#export-image', '#show-qr', '#export-gpx']) $(id).disabled = n < 1;
 }
 
 $('#undo').addEventListener('click', undo);
@@ -1528,6 +1569,8 @@ function exportOptions() {
     profile: $('#exp-profile').checked,
     numbers: $('#exp-numbers').checked,
     soften: $('#exp-soften').checked,
+    colors: $('#exp-colors').checked,
+    qr: $('#exp-qr').checked,
   };
 }
 
@@ -1542,7 +1585,7 @@ async function renderExport() {
   const options = exportOptions();
   prefs.set('export', options);
   setExportBusy(true);
-  if (options.stats || options.profile) await ensureElevation();
+  if (options.stats || options.profile || options.colors) await ensureElevation();
   else await waitForRouting();
   if (token !== exportToken) return;
   updateGeometry();
@@ -1560,6 +1603,7 @@ async function renderExport() {
       layer: state.layer,
       overlays: state.overlays,
       elevation: elevReady() ? elev : null,
+      link: location.href,
       options,
     });
   } catch (err) {
@@ -1580,12 +1624,14 @@ if (savedExport) {
   if (radio && EXPORT_SIZES[savedExport.size]) radio.checked = true;
   const frame = exportDialog.querySelector(`input[name="exp-frame"][value="${savedExport.framing}"]`);
   if (frame && FRAMINGS[savedExport.framing]) frame.checked = true;
-  for (const k of ['stats', 'profile', 'numbers', 'soften']) if (k in savedExport) $(`#exp-${k}`).checked = !!savedExport[k];
+  for (const k of ['stats', 'profile', 'numbers', 'soften', 'qr']) if (k in savedExport) $(`#exp-${k}`).checked = !!savedExport[k];
 }
 if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;
 
 $('#export-image').addEventListener('click', () => {
+  writeHash(); // the QR code holds the current link
   $('#exp-layer').textContent = [LAYERS[state.layer].name, ...state.overlays.map((k) => OVERLAYS[k].name)].join(' + ');
+  $('#exp-colors').checked = heightColors; // as the map shows it; changeable for this image
   exportDialog.showModal();
   renderExport();
 });
@@ -1613,6 +1659,68 @@ $('#export-copy').addEventListener('click', async () => {
     toast('Copying images isn’t supported here. Use Download instead.');
   }
 });
+
+/* ---------- QR code ---------- */
+
+const qrDialog = $('#qr-dialog');
+const qrCanvas = $('#qr-canvas');
+let qrCode = null;
+
+// Whole device pixels per module, as close to `cssSide` as that allows, so the code stays crisp.
+function renderQrPreview() {
+  const dpr = window.devicePixelRatio || 1;
+  const cssSide = Math.min(320, window.innerWidth - 96);
+  const cells = qrCode.size + 8;
+  const module = Math.max(1, Math.floor((cssSide * dpr) / cells));
+  qrCanvas.width = qrCanvas.height = module * cells;
+  qrCanvas.style.width = qrCanvas.style.height = `${(module * cells) / dpr}px`;
+  drawQr(qrCanvas.getContext('2d'), qrCode, 0, 0, module * cells);
+}
+
+function qrBlob() {
+  const cells = qrCode.size + 8;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 12 * cells;
+  drawQr(canvas.getContext('2d'), qrCode, 0, 0, 12 * cells);
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
+}
+
+$('#show-qr').addEventListener('click', () => {
+  writeHash();
+  const link = location.href;
+  qrCode = makeQr(link);
+  if (!qrCode) {
+    toast('This route’s link is too long for a QR code.', { description: 'Copy the link or export a GPX file instead.' });
+    return;
+  }
+  $('#qr-route').textContent = state.title || 'Untitled route';
+  const dense = qrCode.size > 77;
+  $('#qr-note').textContent = dense
+    ? `The link is long (${numberFormat(0).format(link.length)} characters), so the code is dense: hold the phone close, or share the link itself.`
+    : '';
+  $('#qr-note').hidden = !dense;
+  qrDialog.showModal();
+  renderQrPreview();
+});
+
+$('#qr-download').addEventListener('click', async () => {
+  try {
+    download(await qrBlob(), `${fileSlug()}-qr.png`);
+  } catch (err) {
+    console.error(err);
+    toast('Couldn’t create the image.');
+  }
+});
+$('#qr-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': qrBlob() })]);
+    toast('QR code copied.');
+  } catch (err) {
+    console.warn(err);
+    toast('Copying images isn’t supported here. Use Download instead.');
+  }
+});
+if (!('ClipboardItem' in window)) $('#qr-copy').hidden = true;
 
 /* ---------- settings: your own Overpass keys ---------- */
 

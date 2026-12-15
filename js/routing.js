@@ -394,9 +394,9 @@ function sidewalk(tags) {
   return null;
 }
 
-// Walking: cost per metre relative to a footway. Sidewalks (tagged on the road, or drawn as
+// Walking: cost per meter relative to a footway. Sidewalks (tagged on the road, or drawn as
 // their own footways) are preferred; roads whose sidewalks are drawn separately are avoided in
-// favour of those separate ways.
+// favor of those separate ways.
 const WALK = {
   footway: 1, pedestrian: 1, path: 1.05, living_street: 1, track: 1.1, steps: 1.4, corridor: 1.2,
   cycleway: 1.2, bridleway: 1.3, service: 1.15, residential: 1.1, unclassified: 1.2, road: 1.3,
@@ -419,7 +419,7 @@ function walkCost(t) {
   return f;
 }
 
-// Cycling: relative cost per metre. Cycleways and bike lanes preferred, busy roads avoided,
+// Cycling: relative cost per meter. Cycleways and bike lanes preferred, busy roads avoided,
 // footpaths only where bikes are allowed (otherwise pushing, at a heavy penalty).
 const BIKE = {
   cycleway: 0.85, living_street: 1, residential: 1, service: 1.1, unclassified: 1.05, road: 1.2,
@@ -440,7 +440,7 @@ function bikeCost(t) {
   return f;
 }
 
-// Driving: seconds per metre at a typical speed for the road, or 90% of a posted limit.
+// Driving: seconds per meter at a typical speed for the road, or 90% of a posted limit.
 const CAR_KMH = {
   motorway: 100, motorway_link: 60, trunk: 80, trunk_link: 50, primary: 60, primary_link: 45,
   secondary: 50, secondary_link: 40, tertiary: 40, tertiary_link: 35, unclassified: 35,
@@ -461,7 +461,7 @@ function carCost(t) {
 }
 
 const COST = { walk: walkCost, run: walkCost, bike: bikeCost, car: carCost };
-// Lowest cost per metre each mode can reach: scales the A* heuristic so it never overestimates.
+// Lowest cost per meter each mode can reach: scales the A* heuristic so it never overestimates.
 const MIN_COST = { walk: 0.9, run: 0.9, bike: 0.85, car: 3.6 / 140 };
 
 function directions(t, mode) {
@@ -514,7 +514,7 @@ function buildGraph(ways, mode) {
   return { lat, lng, adj, segs };
 }
 
-// Nearest point on any usable segment, within maxDist metres.
+// Nearest point on any usable segment, within maxDist meters.
 function snap(g, p, maxDist) {
   const kx = 111320 * Math.cos(p.lat * RAD);
   const ky = 110540;

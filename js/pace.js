@@ -63,7 +63,7 @@ export function speedFor(mode, grade = 0, runKmh = DEFAULT_RUN_KMH) {
 }
 
 /**
- * Cumulative moving time along the route, as [{d, t}] in metres and seconds.
+ * Cumulative moving time along the route, as [{d, t}] in meters and seconds.
  * `samples` is the elevation profile ([{d, e}]); without one the route is treated as flat.
  */
 export function timeline(mode, samples, total, runKmh = DEFAULT_RUN_KMH) {

@@ -1,7 +1,7 @@
 // Elevation from Terrarium terrain tiles (the Mapzen "Terrain Tiles" dataset on AWS Open Data).
 //
 // These are ordinary PNG map tiles, served with CORS and no key, whose pixels pack a height
-// in metres into their RGB channels. Decoding them in a canvas gives the whole profile in the
+// in meters into their RGB channels. Decoding them in a canvas gives the whole profile in the
 // browser, with no elevation API to call and no rate limit to respect.
 
 import { clamp, climb, cumulative, pointAtDistance, sampleDistances } from './geo.js';
@@ -33,7 +33,7 @@ function locate(z, gx, gy) {
   return { key: `${z}/${tx}/${ty}`, offset: (y - ty * TILE) * TILE + (x - tx * TILE) };
 }
 
-// The four pixels around a point, for bilinear interpolation. Pixel centres sit at +0.5.
+// The four pixels around a point, for bilinear interpolation. Pixel centers sit at +0.5.
 function corners(lat, lng, z) {
   const [px, py] = globalPixel(lat, lng, z);
   const x0 = Math.floor(px - 0.5);
@@ -70,7 +70,7 @@ async function fetchTile(key) {
   const res = await fetch(tileUrl(z, x, y));
   if (res.status === 403 || res.status === 404) return null; // no data here (S3 answers 403 for missing keys)
   if (!res.ok) throw new Error(`Elevation tile ${key}: HTTP ${res.status}`);
-  // No colour management: the RGB values are data, and any conversion would corrupt the heights.
+  // No color management: the RGB values are data, and any conversion would corrupt the heights.
   const bitmap = await createImageBitmap(await res.blob(), {
     colorSpaceConversion: 'none',
     premultiplyAlpha: 'none',
@@ -116,7 +116,7 @@ async function eachLimited(items, limit, fn) {
  * Elevation profile along a route line (`line`, {lat, lng} points) whose waypoints sit at the
  * indexes `wpIndex`. Returns { points, cum, marks, samples: [{d, e}], wp, up, down, min, max }:
  * `cum` is distance along the line at each point, `marks` the waypoints' distances and `wp`
- * their elevations. Elevations are metres; any may be null where the dataset has no value.
+ * their elevations. Elevations are meters; any may be null where the dataset has no value.
  */
 export async function computeProfile(line, wpIndex) {
   const points = line.map(({ lat, lng }) => ({ lat, lng }));

@@ -12,11 +12,12 @@ import {
   pointAtDistance,
   sampleDistances,
 } from '../js/geo.js';
-import { niceStep } from '../js/profile.js';
+import { heightColor, niceStep } from '../js/profile.js';
+import { makeQr } from '../js/qr.js';
 import { durationParts, routeMode, speedFor, timeAt, timeline } from '../js/pace.js';
 import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 import { prepareImport } from '../js/gpx.js';
-import { simplify } from '../js/geo.js';
+import { heightRuns, simplify } from '../js/geo.js';
 
 let passed = 0;
 const tests = [];
@@ -333,7 +334,7 @@ test('in-browser routing: walking takes the sidewalk, driving the road', async (
   await assert.rejects(routeLocal({ lat: 0, lng: 0 }, { lat: 0.5, lng: 0.5 }, 'walk'), /too far apart/);
 });
 
-// Distance in metres from p to the polyline through `line` (flat approximation, fine at this scale).
+// Distance in meters from p to the polyline through `line` (flat approximation, fine at this scale).
 function offLine(p, line) {
   const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
   const ky = 110540;
@@ -402,6 +403,55 @@ test('importing a route keeps every point and its name', () => {
   const { points: out, tolerance } = prepareImport({ kind: 'route', points, named: [] });
   assert.equal(tolerance, 0);
   assert.deepEqual(out.map((p) => p.name), ['A', '', 'C']);
+});
+
+test('height colors run blue, green, red', () => {
+  assert.equal(heightColor(0), 'rgb(36, 99, 235)');
+  assert.equal(heightColor(0.5), 'rgb(26, 158, 74)');
+  assert.equal(heightColor(1), 'rgb(220, 40, 40)');
+  assert.equal(heightColor(-1), heightColor(0));
+  assert.equal(heightColor(0.5, 0.25), 'rgba(26, 158, 74, 0.25)');
+});
+
+test('height runs cover the line, lowest blue (t 0) to highest red (t 1)', () => {
+  // 2 km due north, climbing to the middle and back down; a vertex every 100 m.
+  const line = Array.from({ length: 21 }, (_, i) => ({ lat: 40 + (i * 0.1) / 111.2, lng: -100 }));
+  const cum = cumulative(line);
+  const total = cum[cum.length - 1];
+  const samples = sampleDistances(total, [], 200).map((d) => ({ d, e: 100 + 50 * Math.sin((Math.PI * d) / total) }));
+  const runs = heightRuns(line, cum, samples);
+  const ts = runs.map((r) => r.t);
+  assert.equal(Math.min(...ts), 0);
+  assert.equal(Math.max(...ts), 1);
+  assert.ok(runs.length > 10 && runs.length < samples.length);
+  // Consecutive runs meet, the first starts at the start and the last ends at the end.
+  const close = (a, b) => haversine(a, b) < 0.01;
+  assert.ok(close(runs[0].points[0], line[0]));
+  assert.ok(close(runs.at(-1).points.at(-1), line.at(-1)));
+  for (let i = 1; i < runs.length; i++) assert.ok(close(runs[i - 1].points.at(-1), runs[i].points[0]));
+  // Every vertex of the line is in some run.
+  const all = runs.flatMap((r) => r.points);
+  for (const p of line) assert.ok(all.some((q) => close(p, q)));
+  // Gaps in the data are left out; a flat route is all the middle color.
+  samples[50].e = null;
+  const gapped = heightRuns(line, cum, samples);
+  assert.equal(gapped.slice(1).filter((r, i) => !close(gapped[i].points.at(-1), r.points[0])).length, 1);
+  assert.deepEqual([...new Set(heightRuns(line, cum, samples.map(({ d }) => ({ d, e: 7 }))).map((r) => r.t))], [24 / 47]);
+});
+
+test('QR codes: H with a logo for short links, Q for long, none past the limit', () => {
+  const link = (n) => 'https://thinkaliker.github.io/MapTracer/#' + 'x'.repeat(n);
+  const short = makeQr(link(30));
+  assert.equal(short.ecl, 'H');
+  assert.ok(short.logo > 0 && short.logo % 2 === 1 && (short.size - short.logo) % 2 === 0);
+  assert.ok(short.logo / short.size <= 0.25);
+  const long = makeQr(link(700));
+  assert.equal(long.ecl, 'Q');
+  assert.ok(long.logo > 0 && long.logo / long.size <= 0.2);
+  assert.equal(makeQr(link(2000)).logo, 0); // M or L: no room for a logo
+  assert.equal(makeQr(link(3000)), null);
+  assert.equal(typeof short.dark(0, 0), 'boolean');
+  assert.equal(short.dark(0, 0), true); // a finder pattern's corner
 });
 
 for (const [name, fn] of tests) {

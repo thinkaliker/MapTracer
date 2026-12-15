@@ -26,15 +26,19 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   shown alongside as pace.
 - **Measure**: distance along the route, ascent and descent, and moving time, in km/m or mi/ft.
 - **Elevation profile**: hover it, or the route, to see distance, height and grade at any point.
+  "Color by elevation" colors the route on the map and in the profile from blue at its lowest
+  point through green to red at its highest.
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
   optional Waymarked Trails hiking and cycling overlays.
-- **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it.
+- **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it, or show
+  it as a QR code (with the MapTracer logo in the middle) to open it on a phone.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
-  profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide; or a GPX
-  track for Garmin, Strava, Komoot and the like.
+  profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, optionally
+  colored by elevation and with the link's QR code; or a GPX track for Garmin, Strava, Komoot and
+  the like.
 - **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
   installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
-  to the fewest waypoints that stay within a few metres of it, 2 m at first and looser only to
+  to the fewest waypoints that stay within a few meters of it, 2 m at first and looser only to
   keep it under about 250; a route is taken point for point; named `<wpt>` places near the line
   keep their names. Segments come in straight, so the shape is exact; switch any to follow paths.
   A GPX exported by MapTracer reopens exactly, from the link saved inside it.
@@ -75,9 +79,9 @@ along the route: great-circle between points.
 
 The in-browser router downloads every highway in about a 2 km square (z14 tile) around each
 segment as a single Overpass query, builds a graph for the mode and runs A* on it, so segments
-up to a few kilometres work best. Each downloaded area is kept for a week in the browser's Cache
-Storage, so moving a waypoint nearby routes instantly. Walking costs favour sidewalks, whether
-tagged on the road or drawn as their own footways; cycling favours cycleways, bike lanes and
+up to a few kilometers work best. Each downloaded area is kept for a week in the browser's Cache
+Storage, so moving a waypoint nearby routes instantly. Walking costs favor sidewalks, whether
+tagged on the road or drawn as their own footways; cycling favors cycleways, bike lanes and
 quiet streets; driving uses typical road speeds (or 90% of `maxspeed`) and obeys one-way rules.
 
 Public Overpass servers are often busy, so a server that fails is skipped for 5 minutes (doubling
@@ -105,8 +109,9 @@ python3 -m http.server 8000
 node tools/test.mjs   # unit tests: codec, geometry, timing, routing, PWA file list
 ```
 
-Leaflet 1.9.4 and [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core and
-toast scripts) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
+Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core and
+toast scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
+(its ES module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
 styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
 GitHub Pages serves the `main` branch root.
 The service worker (`sw.js`) is network-first, so deploys need no version bump; if you add a file
@@ -117,4 +122,6 @@ the app needs offline, add it to its `SHELL` list (the tests check every entry e
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Map styles ©
 OpenTopoMap (CC-BY-SA), CyclOSM, and the Humanitarian OpenStreetMap Team. Imagery © Esri, Maxar,
 Earthstar Geographics, and the GIS User Community. Trail overlays © Waymarked Trails.
-[Leaflet](https://leafletjs.com) (BSD-2-Clause) and [Basecoat](https://basecoatui.com) (MIT).
+[Leaflet](https://leafletjs.com) (BSD-2-Clause), [Basecoat](https://basecoatui.com) (MIT) and
+[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT).
+"QR Code" is a registered trademark of DENSO WAVE INCORPORATED.

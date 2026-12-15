@@ -5,7 +5,7 @@
 //
 // Import: a GPX file's track, route or waypoints become editable waypoints. A recorded track can
 // hold thousands of points, so it's simplified to the fewest waypoints that stay within a few
-// metres of it, joined by straight segments so the shape is kept exactly.
+// meters of it, joined by straight segments so the shape is kept exactly.
 
 import { haversine, simplify } from './geo.js';
 
@@ -121,7 +121,7 @@ export function parseGpx(text) {
 
 /**
  * Turns parsed GPX into waypoints to edit. Returns { points: [{lat, lng, name}], tolerance }, where
- * tolerance is how far (metres) the simplified line may stray from a track, or 0 if nothing was
+ * tolerance is how far (meters) the simplified line may stray from a track, or 0 if nothing was
  * simplified. Named <wpt> points near a track are always kept, and lend it their names.
  */
 export function prepareImport(gpx, maxWaypoints = MAX_WAYPOINTS) {

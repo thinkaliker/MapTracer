@@ -6,7 +6,7 @@ const MAX_LAT = 85.0511287798; // Web Mercator limit
 
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-/** Great-circle distance between two {lat, lng} points, in metres. */
+/** Great-circle distance between two {lat, lng} points, in meters. */
 export function haversine(a, b) {
   const dLat = (b.lat - a.lat) * RAD;
   const dLng = (b.lng - a.lng) * RAD;
@@ -16,7 +16,7 @@ export function haversine(a, b) {
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Distance from the start to each point, in metres. */
+/** Distance from the start to each point, in meters. */
 export function cumulative(points) {
   const out = new Array(points.length);
   let total = 0;
@@ -39,7 +39,7 @@ export function interpolate(a, b, t) {
   return { lat: unMercY(ya + (mercY(b.lat) - ya) * t), lng: a.lng + (b.lng - a.lng) * t };
 }
 
-/** The point d metres along the route. `cum` is cumulative(points). */
+/** The point d meters along the route. `cum` is cumulative(points). */
 export function pointAtDistance(points, cum, d) {
   const last = points.length - 1;
   if (last < 0) return null;
@@ -57,7 +57,7 @@ export function pointAtDistance(points, cum, d) {
 }
 
 /**
- * Distances (metres) at which to sample elevation along a route of length `total`: evenly
+ * Distances (meters) at which to sample elevation along a route of length `total`: evenly
  * spaced, no closer than `minSpacing`, at most `maxSamples`, plus the `marks` (waypoints) so
  * the profile's corners line up with them.
  */
@@ -75,7 +75,7 @@ export function sampleDistances(total, marks = [], maxSamples = 800, minSpacing 
 
 /**
  * Total ascent and descent. A change only counts once it exceeds `threshold`
- * metres from the last counted level, which filters terrain-model noise the same
+ * meters from the last counted level, which filters terrain-model noise the same
  * way a GPS unit's barometric hysteresis does.
  */
 export function climb(elevations, threshold = 3) {
@@ -123,7 +123,7 @@ export function elevationAt(samples, d) {
   return span > 0 ? a.e + ((b.e - a.e) * (d - a.d)) / span : a.e;
 }
 
-/** Average grade (rise / run) over a window centred on d. */
+/** Average grade (rise / run) over a window centered on d. */
 export function gradeAt(samples, d) {
   const total = samples.length ? samples[samples.length - 1].d : 0;
   if (total <= 0) return null;
@@ -186,12 +186,12 @@ export function formatElevation(m, units) {
 
 /**
  * Douglas–Peucker simplification: the indexes of the points to keep so that the kept line stays
- * within `tolerance` metres of every original point. Indexes in `keep` are always kept.
+ * within `tolerance` meters of every original point. Indexes in `keep` are always kept.
  */
 export function simplify(points, tolerance, keep = []) {
   const n = points.length;
   if (n <= 2) return points.map((_, i) => i);
-  // Metres on a flat projection around the middle latitude: plenty for tolerances of a few metres.
+  // Meters on a flat projection around the middle latitude: plenty for tolerances of a few meters.
   const midLat = points[Math.floor(n / 2)].lat;
   const kx = 111320 * Math.cos(midLat * RAD);
   const ky = 110540;
@@ -228,4 +228,43 @@ export function simplify(points, tolerance, keep = []) {
   const out = [];
   for (let i = 0; i < n; i++) if (kept[i]) out.push(i);
   return out;
+}
+
+/**
+ * The route split into runs of similar height, to color it by elevation: [{t, points}], with `t`
+ * from 0 at the lowest sample to 1 at the highest, in `levels` steps. `points` and `cum` are the
+ * line and its cumulative distances; `samples` the profile's [{d, e}]. Gaps in the data are left out.
+ */
+export function heightRuns(points, cum, samples, levels = 48) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const { e } of samples) {
+    if (e == null) continue;
+    lo = Math.min(lo, e);
+    hi = Math.max(hi, e);
+  }
+  const runs = [];
+  if (!(hi >= lo) || points.length < 2) return runs;
+  let run = null;
+  let j = 0; // the next line vertex to consider
+  for (let i = 0; i + 1 < samples.length; i++) {
+    const a = samples[i];
+    const b = samples[i + 1];
+    if (a.e == null || b.e == null) {
+      run = null;
+      continue;
+    }
+    const t = hi > lo ? ((a.e + b.e) / 2 - lo) / (hi - lo) : 0.5;
+    const level = Math.round(t * (levels - 1)) / (levels - 1);
+    if (!run || run.t !== level) {
+      run = { t: level, points: [pointAtDistance(points, cum, a.d)] };
+      runs.push(run);
+    }
+    while (j < points.length && cum[j] < b.d) {
+      if (cum[j] > a.d) run.points.push({ lat: points[j].lat, lng: points[j].lng });
+      j++;
+    }
+    run.points.push(pointAtDistance(points, cum, b.d));
+  }
+  return runs;
 }

@@ -12,6 +12,37 @@ export function niceStep(span, count) {
   return (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
 }
 
+// Elevation colors: blue at the lowest point, green in the middle, red at the highest. The hue
+// turns through cyan, then yellow and orange, which keeps the ramp bright all the way.
+const HEIGHT_STOPS = [
+  [221, 83, 53], // #2563eb
+  [142, 72, 36], // #179f4a
+  [0, 72, 51], // #dc2828
+];
+
+/** The color for height t (0 lowest, 1 highest) as an rgb() / rgba() string. */
+export function heightColor(t, alpha = 1) {
+  const x = clamp(t, 0, 1) * (HEIGHT_STOPS.length - 1);
+  const i = Math.min(HEIGHT_STOPS.length - 2, Math.floor(x));
+  const f = x - i;
+  const [h, s, l] = HEIGHT_STOPS[i].map((v, k) => v + (HEIGHT_STOPS[i + 1][k] - v) * f);
+  // HSL to RGB.
+  const c = (1 - Math.abs((2 * l) / 100 - 1)) * (s / 100);
+  const hp = h / 60;
+  const xx = c * (1 - Math.abs((hp % 2) - 1));
+  const [r, g, b] = hp < 1 ? [c, xx, 0] : hp < 2 ? [xx, c, 0] : hp < 3 ? [0, c, xx] : hp < 4 ? [0, xx, c] : hp < 5 ? [xx, 0, c] : [c, 0, xx];
+  const m = l / 100 - c / 2;
+  const [R, G, B] = [r, g, b].map((v) => Math.round((v + m) * 255));
+  return alpha < 1 ? `rgba(${R}, ${G}, ${B}, ${alpha})` : `rgb(${R}, ${G}, ${B})`;
+}
+
+// A vertical canvas gradient from height color 0 at y0 to 1 at y1, fading from alpha a0 to a1.
+function heightGradient(ctx, y0, y1, a0 = 1, a1 = 1) {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  for (let k = 0; k <= 12; k++) g.addColorStop(k / 12, heightColor(k / 12, a0 + ((a1 - a0) * k) / 12));
+  return g;
+}
+
 const decimalsFor = (step) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
 
 // The next step up in the 1, 2, 5 × 10^k series.
@@ -25,11 +56,12 @@ function nextNice(step) {
  * Draws the profile into the box (x, y, w, h) and returns its geometry for hit-testing,
  * or null when there is nothing to draw.
  *
- * samples: [{d, e}] in metres; marks: waypoint distances; hoverD: distance to highlight.
- * colors: { line, fillTop, fillBottom, grid, text, mark, hover, bg }.
+ * samples: [{d, e}] in meters; marks: waypoint distances; hoverD: distance to highlight.
+ * colors: { line, fillTop, fillBottom, grid, text, mark, hover, bg }. heightColors: color the
+ * line and fill by elevation instead, blue at the lowest point to red at the highest.
  */
 export function drawProfile(ctx, o) {
-  const { x, y, w, h, samples, units, colors, marks = [], hoverD = null, scale = 1, dim = false } = o;
+  const { x, y, w, h, samples, units, colors, marks = [], hoverD = null, scale = 1, dim = false, heightColors = false } = o;
   const u = UNITS[units];
   const total = samples.length ? samples[samples.length - 1].d : 0;
   if (!(total > 0)) return null;
@@ -43,7 +75,9 @@ export function drawProfile(ctx, o) {
     if (v > hi) hi = v;
   }
   if (!Number.isFinite(lo)) return null;
-  // Keep flat routes looking flat rather than stretching a few metres of noise to full height.
+  const dataLo = lo;
+  const dataHi = hi;
+  // Keep flat routes looking flat rather than stretching a few meters of noise to full height.
   const minSpan = units === 'imperial' ? 100 : 30;
   if (hi - lo < minSpan) {
     const mid = (hi + lo) / 2;
@@ -126,12 +160,21 @@ export function drawProfile(ctx, o) {
   area.lineTo(firstX, py + ph);
   area.closePath();
   ctx.globalAlpha = dim ? 0.4 : 1;
-  const grad = ctx.createLinearGradient(0, py, 0, py + ph);
-  grad.addColorStop(0, colors.fillTop);
-  grad.addColorStop(1, colors.fillBottom);
-  ctx.fillStyle = grad;
+  // By height, the color depends only on elevation, which is the y axis: a vertical gradient.
+  // A dead flat route is all one color, the middle one.
+  const flat = !(dataHi > dataLo);
+  const tAt = (v) => (flat ? 0.5 : (v - dataLo) / (dataHi - dataLo));
+  const byHeight = (a0, a1) => (flat ? heightColor(0.5, a1) : heightGradient(ctx, vToY(dataLo), vToY(dataHi), a0, a1));
+  let fill;
+  if (heightColors) fill = byHeight(0.1, 0.34);
+  else {
+    fill = ctx.createLinearGradient(0, py, 0, py + ph);
+    fill.addColorStop(0, colors.fillTop);
+    fill.addColorStop(1, colors.fillBottom);
+  }
+  ctx.fillStyle = fill;
   ctx.fill(area);
-  ctx.strokeStyle = colors.line;
+  ctx.strokeStyle = heightColors ? byHeight(1, 1) : colors.line;
   ctx.lineWidth = 2 * scale;
   ctx.lineJoin = 'round';
   ctx.stroke(line);
@@ -158,7 +201,7 @@ export function drawProfile(ctx, o) {
     if (e != null) {
       ctx.beginPath();
       ctx.arc(X, vToY(e * u.elevPerM), 4.5 * scale, 0, Math.PI * 2);
-      ctx.fillStyle = colors.line;
+      ctx.fillStyle = heightColors ? heightColor(tAt(e * u.elevPerM)) : colors.line;
       ctx.fill();
       ctx.lineWidth = 2 * scale;
       ctx.strokeStyle = colors.bg;

@@ -2,9 +2,10 @@
 // stats and elevation profile. Everything is drawn on a canvas in the browser.
 
 import { LAYERS, OVERLAYS, tileUrl } from './layers.js';
-import { clamp, distanceParts, UNITS, numberFormat } from './geo.js';
+import { clamp, distanceParts, heightRuns, UNITS, numberFormat } from './geo.js';
 import { durationParts } from './pace.js';
-import { FONT, drawProfile } from './profile.js';
+import { FONT, drawProfile, heightColor } from './profile.js';
+import { drawQr, makeQr, roundedRect } from './qr.js';
 
 export const EXPORT_SIZES = {
   landscape: { w: 1600, h: 1000, label: 'Landscape' },
@@ -43,7 +44,7 @@ function project(lat, lng) {
   return [((lng + 180) / 360) * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256];
 }
 
-// How much map to show around the route, as a border on every side: at least `min` metres, or a
+// How much map to show around the route, as a border on every side: at least `min` meters, or a
 // share of the route's larger extent, whichever is more. "tight" is the closest: a 100 ft border.
 export const FRAMINGS = {
   tight: { label: 'Tight', min: 30.48, share: 0 },
@@ -61,12 +62,12 @@ function fitView(points, W, H, framing, inset) {
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  // Metres per world unit (256 to the globe at zoom 0) at the route's middle latitude.
+  // Meters per world unit (256 to the globe at zoom 0) at the route's middle latitude.
   const midLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
-  const metresPerUnit = (40075016.686 * Math.cos((midLat * Math.PI) / 180)) / 256;
-  const span = Math.max(maxX - minX, maxY - minY) * metresPerUnit;
+  const metersPerUnit = (40075016.686 * Math.cos((midLat * Math.PI) / 180)) / 256;
+  const span = Math.max(maxX - minX, maxY - minY) * metersPerUnit;
   const f = FRAMINGS[framing] || FRAMINGS.close;
-  const border = Math.max(f.min, span * f.share) / metresPerUnit;
+  const border = Math.max(f.min, span * f.share) / metersPerUnit;
   // The border is in map distance; `inset` keeps markers clear of the image edge on top of it.
   const z = clamp(
     Math.log2(Math.min((W - 2 * inset) / (maxX - minX + 2 * border), (H - 2 * inset) / (maxY - minY + 2 * border))),
@@ -108,7 +109,7 @@ function loadTiles(def, view, W, H) {
   for (let ty = Math.floor(view.top / size); ty * size < view.top + H; ty++) {
     if (ty < 0 || ty >= n) continue;
     for (let tx = Math.floor(view.left / size); tx * size < view.left + W; tx++) {
-      // Rounded edges so neighbouring tiles meet without hairline seams.
+      // Rounded edges so neighboring tiles meet without hairline seams.
       const x0 = Math.round(tx * size - view.left);
       const y0 = Math.round(ty * size - view.top);
       const x1 = Math.round((tx + 1) * size - view.left);
@@ -119,25 +120,35 @@ function loadTiles(def, view, W, H) {
   return Promise.all(jobs);
 }
 
-// `line` is the full route (including any path it follows); `points` are the waypoints.
-function drawRoute(ctx, line, points, view, s, numbers) {
+function pathOf(view, line) {
+  const path = new Path2D();
+  line.forEach((p, i) => {
+    const [x, y] = toCanvas(view, p);
+    if (i) path.lineTo(x, y);
+    else path.moveTo(x, y);
+  });
+  return path;
+}
+
+// `line` is the full route (including any path it follows); `points` are the waypoints. `runs`,
+// if given, color the line by elevation (see heightRuns).
+function drawRoute(ctx, line, points, view, s, numbers, runs) {
   const px = points.map((p) => toCanvas(view, p));
   const lw = Math.max(4, Math.round(6 * s));
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   if (line.length > 1) {
-    const path = new Path2D();
-    line.forEach((p, i) => {
-      const [x, y] = toCanvas(view, p);
-      if (i) path.lineTo(x, y);
-      else path.moveTo(x, y);
-    });
+    const path = pathOf(view, line);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.lineWidth = lw + 6 * s;
     ctx.stroke(path);
     ctx.strokeStyle = C.route;
     ctx.lineWidth = lw;
     ctx.stroke(path);
+    for (const { t, points: run } of runs || []) {
+      ctx.strokeStyle = heightColor(t);
+      ctx.stroke(pathOf(view, run));
+    }
   }
 
   const n = px.length;
@@ -172,6 +183,33 @@ function drawRoute(ctx, line, points, view, s, numbers) {
   for (let i = 1; i < n - 1; i++) marker(i);
   if (n > 1) marker(n - 1);
   if (n) marker(0); // start on top, so a loop shows where it begins
+}
+
+// Where the QR card covers none of the route, or the least of it (a waypoint counts for much more
+// than a stretch of line): top right, top left, bottom left, or bottom right above the credits, in
+// that order of preference. `reach` allows for the markers' size.
+function cardCorner({ side, margin: m }, line, points, view, W, H, s) {
+  const reach = 16 * s;
+  const samples = [];
+  let prev = null;
+  for (const p of line) {
+    const cur = toCanvas(view, p);
+    if (prev) {
+      const n = Math.ceil(Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) / 8);
+      for (let k = 1; k <= n; k++) samples.push([prev[0] + ((cur[0] - prev[0]) * k) / n, prev[1] + ((cur[1] - prev[1]) * k) / n]);
+    } else samples.push(cur);
+    prev = cur;
+  }
+  const marks = points.map((p) => toCanvas(view, p));
+  const corners = [[W - m - side, m], [m, m], [m, H - m - side], [W - m - side, H - m - side - Math.round(26 * s)]];
+  let best = null;
+  for (const [x, y] of corners) {
+    const inside = ([sx, sy]) => sx > x - reach && sx < x + side + reach && sy > y - reach && sy < y + side + reach;
+    const hits = samples.filter(inside).length + 1000 * marks.filter(inside).length;
+    if (!best || hits < best.hits) best = { x, y, hits };
+    if (!hits) break;
+  }
+  return { x: best.x, y: best.y };
 }
 
 function fitText(ctx, text, maxW) {
@@ -243,11 +281,11 @@ const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
 /**
  * Draws the export into `canvas`. `line` is the full route and `points` its waypoints;
  * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
- * `credits` lists any routing services used.
- * options: { size, framing, stats, profile, numbers, soften }
+ * `credits` lists any routing services used; `link` is the route's address, for the QR code.
+ * options: { size, framing, stats, profile, numbers, soften, colors, qr }
  */
 export async function renderRouteImage(canvas, opts) {
-  const { line, points, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], options } = opts;
+  const { line, points, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], link, options } = opts;
   const { w: W, h: H } = EXPORT_SIZES[options.size] || EXPORT_SIZES.landscape;
   canvas.width = W;
   canvas.height = H;
@@ -276,12 +314,35 @@ export async function renderRouteImage(canvas, opts) {
     bandH = Math.round(H * (wide ? 0.2 : 0.17) + 2 * pad);
     profileBox = { x: pad, w: W - 2 * pad, h: bandH - 2 * pad };
   }
+
+  // The QR code goes at the right of the panel, or on the map when there's no panel. Whole pixels
+  // per module keep it sharp (and readable by more scanners); about 3 or more reads well off a screen.
+  const qr = options.qr && link ? makeQr(link) : null;
+  let qrBox = null;
+  if (qr) {
+    const module = Math.max(2, Math.round(clamp((170 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
+    const side = module * qr.size;
+    if (bandH) {
+      bandH = Math.max(bandH, Math.round(side + 1.5 * pad));
+      const room = side + pad;
+      if (profileBox && !profileBox.below && statsBox) profileBox.h = bandH - 2 * pad + 8 * s;
+      else if (profileBox && !statsBox) profileBox.h = bandH - 2 * pad;
+      if (profileBox) profileBox.w -= room;
+      if (statsBox && !(profileBox && !profileBox.below)) statsBox.w -= room;
+      qrBox = { x: W - pad - side, y: H - bandH + Math.round((bandH - side) / 2), side, quiet: 0 };
+    } else {
+      // On a white card with its own quiet zone (3 modules: the card's edge adds the rest), in a
+      // corner of the map chosen once the route's place on it is known.
+      qrBox = { side: side + 6 * module, margin: Math.round(20 * s), quiet: 3, card: true };
+    }
+  }
   const mapH = H - bandH;
 
   // Map.
   ctx.fillStyle = C.mapBg;
   ctx.fillRect(0, 0, W, mapH);
   const view = fitView(line, W, mapH, options.framing, Math.round(22 * s));
+  if (qrBox?.card) Object.assign(qrBox, cardCorner(qrBox, line, points, view, W, mapH, s));
   const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
   const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
   ctx.save();
@@ -294,9 +355,22 @@ export async function renderRouteImage(canvas, opts) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.fillRect(0, 0, W, mapH);
   }
-  drawRoute(ctx, line, points, view, s, options.numbers);
+  const colored = options.colors && elevation?.samples?.length > 1;
+  drawRoute(ctx, line, points, view, s, options.numbers, colored ? heightRuns(elevation.points, elevation.cum, elevation.samples) : null);
   ctx.restore();
   drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s);
+
+  if (qrBox?.card) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+    ctx.shadowBlur = 10 * s;
+    ctx.shadowOffsetY = 2 * s;
+    roundedRect(ctx, qrBox.x, qrBox.y, qrBox.side, qrBox.side, 10 * s);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+    drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: qrBox.quiet, light: null });
+  }
 
   if (!bandH) return canvas;
 
@@ -330,7 +404,9 @@ export async function renderRouteImage(canvas, opts) {
       units,
       colors: PROFILE_COLORS,
       scale: 1.3 * s,
+      heightColors: options.colors,
     });
   }
+  if (qrBox && !qrBox.card) drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: 0, light: null });
   return canvas;
 }
