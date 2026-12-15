@@ -10,9 +10,10 @@
 //   t  route title, percent-encoded
 //   f  which segments follow OSM ways: one bit per segment, packed six to a character in the
 //      same alphabet (omitted when every segment is a straight line)
-//   e  the router for those segments: osrm | local
+//   e  the router for segments that follow ways: osrm | local (chosen per route, so always kept)
 //   u  units: km | mi
-//   m  mode of transport: walk | bike | car
+//   m  mode of transport: walk | run | bike | car
+//   s  running speed on the flat, km/h (only with m=run)
 //   l  base layer key
 //   o  overlay keys, comma-separated
 
@@ -100,7 +101,7 @@ const decode = (s) => {
 };
 
 /** The fragment (without '#') for a route, or '' when there is nothing to share. */
-export function buildHash({ points, title, units, mode, engine, layer, overlays }) {
+export function buildHash({ points, title, units, mode, runKmh, engine, layer, overlays }) {
   if (!points.length && !title) return '';
   const parts = [];
   if (points.length) parts.push('r=' + encodePoints(points));
@@ -111,10 +112,12 @@ export function buildHash({ points, title, units, mode, engine, layer, overlays 
   }
   // A point's `follow` describes the segment that arrives at it, so the first point has none.
   const follow = points.slice(1).map((p) => Boolean(p.follow));
-  if (follow.some(Boolean)) parts.push('f=' + packBits(follow), 'e=' + (engine || 'osrm'));
+  if (follow.some(Boolean)) parts.push('f=' + packBits(follow));
+  if (points.length > 1) parts.push('e=' + (engine || 'osrm'));
   if (title) parts.push('t=' + encodeURIComponent(title));
   parts.push('u=' + (units === 'imperial' ? 'mi' : 'km'));
   if (mode) parts.push('m=' + mode);
+  if (mode === 'run' && runKmh) parts.push('s=' + Number(runKmh.toFixed(1)));
   if (layer) parts.push('l=' + layer);
   if (overlays?.length) parts.push('o=' + overlays.join(','));
   return parts.join('&');
@@ -122,7 +125,7 @@ export function buildHash({ points, title, units, mode, engine, layer, overlays 
 
 /**
  * Parses a fragment. Returns null when it holds no MapTracer route, otherwise
- * { points, names, follow, engine, title, units, mode, layer, overlays }, where follow[i] is
+ * { points, names, follow, engine, title, units, mode, runKmh, layer, overlays }, where follow[i] is
  * whether the segment into point i + 1 follows OSM ways. Throws on a damaged route.
  */
 export function parseHash(hash) {
@@ -142,6 +145,7 @@ export function parseHash(hash) {
     title: raw.t ? decode(raw.t) : '',
     units: raw.u === 'mi' ? 'imperial' : raw.u === 'km' ? 'metric' : null,
     mode: raw.m || null,
+    runKmh: Number(raw.s) > 0 ? Number(raw.s) : null,
     layer: raw.l || null,
     overlays: raw.o ? raw.o.split(',').filter(Boolean) : [],
   };

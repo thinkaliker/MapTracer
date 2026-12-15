@@ -14,6 +14,13 @@ export function niceStep(span, count) {
 
 const decimalsFor = (step) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
 
+// The next step up in the 1, 2, 5 × 10^k series.
+function nextNice(step) {
+  const mag = 10 ** Math.floor(Math.log10(step) + 1e-9);
+  const n = Math.round(step / mag);
+  return (n < 2 ? 2 : n < 5 ? 5 : 10) * mag;
+}
+
 /**
  * Draws the profile into the box (x, y, w, h) and returns its geometry for hit-testing,
  * or null when there is nothing to draw.
@@ -85,9 +92,11 @@ export function drawProfile(ctx, o) {
     ctx.fillText(yLabels[i], px - 6 * scale, yy);
   });
 
-  // Distance labels.
+  // Distance labels, spaced so they never touch.
   const totalU = total * u.distPerM;
-  const xStep = niceStep(totalU, clamp(Math.floor(pw / (90 * scale)), 2, 10));
+  let xStep = niceStep(totalU, clamp(Math.floor(pw / (90 * scale)), 2, 10));
+  const labelWidth = (step) => ctx.measureText(`${numberFormat(decimalsFor(step)).format(totalU)} ${u.dist}`).width;
+  while ((xStep / totalU) * pw < labelWidth(xStep) + 16 * scale) xStep = nextNice(xStep);
   const xFmt = numberFormat(decimalsFor(xStep));
   ctx.textBaseline = 'top';
   for (let i = 0; i * xStep <= totalU + 1e-9; i++) {

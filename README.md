@@ -2,7 +2,7 @@
 
 Draw your own route on OpenStreetMap, one waypoint at a time. Waypoints are joined in the order
 you click them, either with straight lines, so you can measure exactly the line you have in mind,
-or along OSM ways for walking, cycling or driving. You choose per route, and per segment.
+or along OSM ways for walking, running, cycling or driving. You choose per route, and per segment.
 
 **https://thinkaliker.github.io/MapTracer/**
 
@@ -16,16 +16,22 @@ or along OSM ways for walking, cycling or driving. You choose per route, and per
   to a straight line (say, to cut across a field). Two routers, picked per route: FOSSGIS's public
   **OSRM** server, or **in-browser** routing that downloads the ways from Overpass and searches
   them in the page.
-- **Walk, bike or car**: sets which ways a followed segment may use (walking prefers sidewalks and
-  footpaths, cycling prefers cycleways and quiet roads, driving keeps to roads and one-way rules)
-  and the moving-time estimate (see below).
+- **Detours start straight**: a segment that follows paths by default but whose path comes out
+  much longer than the straight line (1.5× and at least 100 m longer, adjustable in Settings)
+  usually means a crossing or path is missing from OpenStreetMap, so it's drawn straight and
+  flagged. Click its badge to follow paths anyway; that choice sticks.
+- **Walk, run, bike or car**: sets which ways a followed segment may use (walking and running
+  prefer sidewalks and footpaths, cycling prefers cycleways and quiet roads, driving keeps to
+  roads and one-way rules) and the moving-time estimate (see below). Running takes your speed,
+  shown alongside as pace.
 - **Measure**: distance along the route, ascent and descent, and moving time, in km/m or mi/ft.
 - **Elevation profile**: hover it, or the route, to see distance, height and grade at any point.
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
   optional Waymarked Trails hiking and cycling overlays.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
-  profile, or a GPX track for Garmin, Strava, Komoot and the like.
+  profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide; or a GPX
+  track for Garmin, Strava, Komoot and the like.
 - **Install it**: MapTracer is a PWA. Install it from the button in the panel (or your browser's
   Install / Add to Home Screen) and it opens offline and reopens the route you had last. Tiles,
   elevation and routing still need a connection.
@@ -36,7 +42,7 @@ There is no server or account of its own, and no API key is needed. The site is 
 and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
 
 ```
-#r=<waypoints>&n=<names>&f=<segments that follow paths>&e=osrm|local&t=<title>&u=km|mi&m=walk|bike|car&l=<layer>&o=<overlays>
+#r=<waypoints>&n=<names>&f=<segments that follow paths>&e=osrm|local&t=<title>&u=km|mi&m=walk|run|bike|car&s=<run km/h>&l=<layer>&o=<overlays>
 ```
 
 `r` uses Google's [encoded polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm)
@@ -78,6 +84,8 @@ and there's a **Test** button to check it works from a web page. FairwayMapper's
 
 - **Walk**: [Tobler's hiking function](https://en.wikipedia.org/wiki/Tobler%27s_hiking_function)
   over the elevation profile: 5 km/h on the flat, faster on gentle descents, slower uphill.
+- **Run**: the speed you set on the flat, slowed or sped up by hills in the same proportion as
+  walking (so a climb that halves walking speed halves running speed too).
 - **Bike**: the speed at which a steady 110 W recreational rider balances rolling resistance,
   gravity and drag on each grade: about 22 km/h on the flat, 4 km/h at worst, 40 km/h at most.
 - **Car**: the router's travel time on segments that follow roads, 60 km/h on straight ones.
@@ -91,7 +99,10 @@ python3 -m http.server 8000
 node tools/test.mjs   # unit tests: codec, geometry, timing, routing, PWA file list
 ```
 
-Leaflet 1.9.4 is vendored in `vendor/leaflet`. GitHub Pages serves the `main` branch root.
+Leaflet 1.9.4 and [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core and
+toast scripts) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
+styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
+GitHub Pages serves the `main` branch root.
 The service worker (`sw.js`) is network-first, so deploys need no version bump; if you add a file
 the app needs offline, add it to its `SHELL` list (the tests check every entry exists).
 
@@ -100,3 +111,4 @@ the app needs offline, add it to its `SHELL` list (the tests check every entry e
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Map styles ©
 OpenTopoMap (CC-BY-SA), CyclOSM, and the Humanitarian OpenStreetMap Team. Imagery © Esri, Maxar,
 Earthstar Geographics, and the GIS User Community. Trail overlays © Waymarked Trails.
+[Leaflet](https://leafletjs.com) (BSD-2-Clause) and [Basecoat](https://basecoatui.com) (MIT).

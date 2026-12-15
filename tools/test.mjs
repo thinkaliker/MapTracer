@@ -13,7 +13,7 @@ import {
   sampleDistances,
 } from '../js/geo.js';
 import { niceStep } from '../js/profile.js';
-import { durationParts, speedFor, timeAt, timeline } from '../js/pace.js';
+import { durationParts, routeMode, speedFor, timeAt, timeline } from '../js/pace.js';
 import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 
 let passed = 0;
@@ -197,6 +197,25 @@ test('moving-time model: sensible speeds by mode and grade', () => {
   const hill = timeline('walk', [{ d: 0, e: 0 }, { d: 1000, e: 100 }, { d: 2000, e: 100 }], 2000);
   assert.ok(hill[hill.length - 1].t > timeline('walk', null, 2000)[1].t);
   assert.ok(Math.abs(timeAt(flat, 2520) - flat[1].t / 2) < 0.01);
+});
+
+test('running: your speed on the flat, hills as for walking, walking paths', () => {
+  const kmh = (g, set) => speedFor('run', g, set) * 3.6;
+  assert.ok(Math.abs(kmh(0, 12) - 12) < 1e-9);
+  assert.ok(Math.abs(kmh(0.1, 12) / 12 - speedFor('walk', 0.1) / speedFor('walk', 0)) < 1e-9);
+  assert.ok(kmh(0.1, 12) < 12 && kmh(-0.05, 12) > 12);
+  const flat = timeline('run', null, 10000, 12);
+  assert.ok(Math.abs(flat[1].t - 3000) < 1e-6); // 10 km at 12 km/h is 50 minutes
+  assert.equal(routeMode('run'), 'walk');
+  assert.equal(routeMode('bike'), 'bike');
+});
+
+test('running speed rides along in the link', () => {
+  const points = [{ lat: 0, lng: 0 }, { lat: 0.01, lng: 0.01 }];
+  const hash = buildHash({ points, title: '', units: 'metric', mode: 'run', runKmh: 11.25, layer: 'osm', overlays: [] });
+  assert.match(hash, /m=run&s=11.3/);
+  assert.equal(parseHash('#' + hash).runKmh, 11.3);
+  assert.ok(!buildHash({ points, title: '', units: 'metric', mode: 'walk', runKmh: 11, overlays: [] }).includes('s='));
 });
 
 test('durations read as minutes, then h:mm', () => {

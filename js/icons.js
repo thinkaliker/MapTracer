@@ -27,6 +27,7 @@ export const ICONS = {
   menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
   mountain: svg('<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>'),
   walk: svg('<circle cx="13" cy="4" r="2"/><path d="m9 21 2.5-6 2.5 2v4"/><path d="M7 12l2.5-4.5 3.5 1L16 12l2 1"/><path d="m11.5 15 1-5.5"/>'),
+  run: svg('<circle cx="15.5" cy="4" r="2"/><path d="m13.5 8-3 6.5"/><path d="m10.5 14.5 3.5 2.5-1 4.5"/><path d="m10.5 14.5-4 .5-2 4"/><path d="M13 9.5l3.5 3 2.5-.5"/><path d="M13 9.5 9 10l-2 3"/>'),
   bike: svg('<circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>'),
   car: svg('<path d="M19 17h2a1 1 0 0 0 1-1v-3c0-.9-.7-1.7-1.5-1.9L16 10l-2.2-2.3a2.5 2.5 0 0 0-1.8-.7H5a1.7 1.7 0 0 0-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4a1 1 0 0 0 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>'),
   path: svg('<circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M7 19h5a3 3 0 0 0 0-6H12a3 3 0 0 1 0-6h5"/>'),

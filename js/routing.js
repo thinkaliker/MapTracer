@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- OSRM ---------- */
 
-const OSRM_PROFILE = { walk: 'foot', bike: 'bike', car: 'car' };
+const OSRM_PROFILE = { walk: 'foot', run: 'foot', bike: 'bike', car: 'car' };
 const OSRM_MAX_POINTS = 25;
 let osrmQueue = Promise.resolve();
 let osrmLast = 0;
@@ -460,12 +460,12 @@ function carCost(t) {
   return 3.6 / kmh;
 }
 
-const COST = { walk: walkCost, bike: bikeCost, car: carCost };
+const COST = { walk: walkCost, run: walkCost, bike: bikeCost, car: carCost };
 // Lowest cost per metre each mode can reach: scales the A* heuristic so it never overestimates.
-const MIN_COST = { walk: 0.9, bike: 0.85, car: 3.6 / 140 };
+const MIN_COST = { walk: 0.9, run: 0.9, bike: 0.85, car: 3.6 / 140 };
 
 function directions(t, mode) {
-  if (mode === 'walk') return { fwd: true, bwd: true };
+  if (mode === 'walk' || mode === 'run') return { fwd: true, bwd: true };
   const ow = t.oneway;
   if (mode === 'bike') {
     const contra = t['oneway:bicycle'] === 'no' || /^opposite/.test(t.cycleway || '') || /^opposite/.test(t['cycleway:left'] || '');

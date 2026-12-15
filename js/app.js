@@ -19,10 +19,10 @@ import { buildHash, encodePoints, parseHash } from './codec.js';
 import { computeProfile } from './elevation.js';
 import { drawProfile } from './profile.js';
 import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
-import { EXPORT_SIZES, renderRouteImage } from './export.js';
+import { EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
 import { routeToGpx } from './gpx.js';
 import { ICONS } from './icons.js';
-import { DEFAULT_MODE, MODES, durationParts, formatDuration, timeAt, timeline } from './pace.js';
+import { DEFAULT_MODE, DEFAULT_RUN_KMH, MODES, durationParts, formatDuration, routeMode, timeAt, timeline } from './pace.js';
 import {
   DEFAULT_ENGINE,
   ENGINES,
@@ -69,11 +69,15 @@ function localeUnits() {
 
 const savedOverlays = prefs.get('overlays');
 const state = {
-  points: [], // { id, lat, lng, name, follow }: follow is whether the segment arriving here follows OSM ways
+  // { id, lat, lng, name, follow, auto, detour } describe each waypoint and the segment arriving at it:
+  // follow: whether it follows OSM ways; auto: whether that came from the default rather than being
+  // chosen for this segment; detour: set when an auto segment was straightened (see applyDetourRule).
+  points: [],
   title: '',
   mode: MODES[prefs.get('mode')] ? prefs.get('mode') : DEFAULT_MODE,
   engine: ENGINES[prefs.get('engine')] ? prefs.get('engine') : DEFAULT_ENGINE,
   follow: prefs.get('follow') === true, // how new segments are drawn
+  runKmh: Number(prefs.get('runKmh')) > 0 ? Number(prefs.get('runKmh')) : DEFAULT_RUN_KMH,
   units: UNITS[prefs.get('units')] ? prefs.get('units') : localeUnits(),
   layer: LAYERS[prefs.get('layer')] ? prefs.get('layer') : DEFAULT_LAYER,
   overlays: Array.isArray(savedOverlays) ? savedOverlays.filter((k) => OVERLAYS[k]) : [],
@@ -81,7 +85,7 @@ const state = {
   drawing: true,
 };
 let nextId = 1;
-const makePoint = (lat, lng, name = '', follow = state.follow) => ({ id: nextId++, lat, lng, name, follow });
+const makePoint = (lat, lng, name = '', follow = state.follow, auto = true) => ({ id: nextId++, lat, lng, name, follow, auto });
 const indexOfId = (id) => state.points.findIndex((p) => p.id === id);
 const kindOf = (i, n) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'mid');
 
@@ -111,6 +115,7 @@ function restore(snap) {
   state.title = snap.title;
   $('#title').value = state.title;
   if (indexOfId(state.selectedId) < 0) state.selectedId = null;
+  reconsiderDetours(); // a snapshot may have been straightened under another mode or router
   render();
 }
 
@@ -202,8 +207,9 @@ const ToolsControl = L.Control.extend({
 const RouteButton = L.Control.extend({
   options: { position: 'topleft' },
   onAdd() {
-    const el = L.DomUtil.create('button', 'mt-route-btn');
+    const el = L.DomUtil.create('button', 'btn mt-route-btn');
     el.type = 'button';
+    el.dataset.variant = 'outline';
     el.setAttribute('aria-label', 'Show route panel');
     el.innerHTML = `${ICONS.menu}<span id="route-btn-label">Route</span>`;
     L.DomEvent.disableClickPropagation(el);
@@ -218,8 +224,8 @@ const SearchControl = L.Control.extend({
     const el = L.DomUtil.create('div', 'mt-search');
     el.innerHTML = `
       <form role="search">
-        <input type="search" placeholder="Search places, or lat, lng" aria-label="Search places" enterkeyhint="search" autocomplete="off" spellcheck="false">
-        <button type="submit" aria-label="Search">${ICONS.search}</button>
+        <input class="input" type="search" placeholder="Search places, or lat, lng" aria-label="Search places" enterkeyhint="search" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn" data-variant="ghost" data-size="icon-sm" aria-label="Search">${ICONS.search}</button>
       </form>
       <ul class="mt-search-results" hidden></ul>`;
     L.DomEvent.disableClickPropagation(el);
@@ -309,12 +315,12 @@ function distanceAlongRoute(latlng) {
 // Routed paths by segment: key -> { status: 'pending' | 'ok' | 'error', path, error }.
 const routes = new Map();
 const legKey = (a, b) =>
-  `${state.engine}|${state.mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+  `${state.engine}|${routeMode(state.mode)}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
 
 /** How segment i (point i - 1 to point i) is drawn: kind 'line', 'path', 'pending' or 'error'. */
 function legOf(i) {
   const b = state.points[i];
-  if (!b.follow) return { kind: 'line' };
+  if (!b.follow) return b.detour ? { kind: 'detour', detour: b.detour } : { kind: 'line' };
   const r = routes.get(legKey(state.points[i - 1], b));
   if (r?.status === 'ok') return { kind: 'path', path: r.path, seconds: r.seconds };
   return { kind: r?.status === 'error' ? 'error' : 'pending', error: r?.error };
@@ -407,9 +413,61 @@ function scheduleRouting() {
 let routedFrame = 0;
 function routed(results) {
   const failed = results.find((r) => r.error);
-  if (failed) toast(failed.error, { label: 'Retry', run: retryRouting });
+  if (failed) {
+    toast('Couldn’t follow paths', { description: failed.error, category: 'warning', action: { label: 'Retry', run: retryRouting } });
+  }
   cancelAnimationFrame(routedFrame);
   routedFrame = requestAnimationFrame(renderRouted);
+}
+
+const DETOUR_MIN_EXTRA_M = 100;
+const detourLimit = () => {
+  const v = Number(prefs.get('detourLimit') ?? 1.5);
+  return Number.isFinite(v) ? v : 1.5;
+};
+
+/**
+ * A segment that follows paths only because that's the default, but whose path is much longer
+ * than the straight line, usually means OSM is missing a crossing or path there. Such segments
+ * start out straight instead; clicking a segment's badge then follows paths regardless.
+ * Returns the numbers of the waypoints whose segments were straightened.
+ */
+function applyDetourRule() {
+  const limit = detourLimit();
+  const straightened = [];
+  if (!limit) return straightened;
+  for (let i = 1; i < state.points.length; i++) {
+    const a = state.points[i - 1];
+    const p = state.points[i];
+    if (!p.follow || !p.auto) continue;
+    const r = routes.get(legKey(a, p));
+    if (r?.status !== 'ok') continue;
+    const straight = haversine(a, p);
+    const along = cumulative([a, ...r.path, p]).at(-1);
+    if (straight > 0 && along >= straight * limit && along - straight >= DETOUR_MIN_EXTRA_M) {
+      p.follow = false;
+      p.detour = along / straight;
+      straightened.push(i + 1);
+    }
+  }
+  if (straightened.length) {
+    const which = straightened.length === 1 ? `The segment to waypoint ${straightened[0]} is` : `${straightened.length} segments are`;
+    toast(`${which} drawn straight`, {
+      description: 'Following paths would be a long detour, which usually means a crossing or path is missing from the map. Click a segment’s badge in the list to follow paths anyway.',
+      duration: 8000,
+    });
+  }
+  return straightened;
+}
+
+// Segments straightened by the detour rule get another chance when the routing changes.
+function reconsiderDetours() {
+  for (const p of state.points) {
+    if (p.auto && p.detour) {
+      p.follow = true;
+      delete p.detour;
+    }
+  }
 }
 
 function retryRouting() {
@@ -442,6 +500,7 @@ function syncRoutingCredit() {
 /* ---------- rendering ---------- */
 
 function render() {
+  applyDetourRule();
   scheduleRouting();
   updateGeometry();
   renderRoute();
@@ -468,6 +527,10 @@ function renderLive() {
 // would interrupt a drag or someone typing a name.
 function renderRouted() {
   if (dragging) return; // the drag's end redraws everything
+  if (applyDetourRule().length) {
+    writeHash();
+    syncRouteControls();
+  }
   updateGeometry();
   renderRoute();
   renderMidpoints();
@@ -564,7 +627,7 @@ function renderMidpoints() {
     const metresPerPixel = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 2 ** (map.getZoom() + 8);
     if (length / metresPerPixel < 56) continue; // too short on screen to fit a handle
     const mid = pointAtDistance(geom.line, geom.cum, geom.wpCum[i - 1] + length / 2);
-    const follow = pts[i].follow; // both halves of a split segment keep its kind
+    const { follow, auto } = pts[i]; // both halves of a split segment keep its kind
     const handle = L.marker([mid.lat, mid.lng], {
       icon: midIcon,
       draggable: true,
@@ -574,13 +637,13 @@ function renderMidpoints() {
     });
     let inserted = null;
     handle.on('click', () => {
-      state.points.splice(i, 0, makePoint(mid.lat, mid.lng, '', follow));
+      state.points.splice(i, 0, makePoint(mid.lat, mid.lng, '', follow, auto));
       commit();
     });
     handle.on('dragstart', () => {
       dragging = true;
       clearHover();
-      inserted = makePoint(mid.lat, mid.lng, '', follow);
+      inserted = makePoint(mid.lat, mid.lng, '', follow, auto);
       state.points.splice(i, 0, inserted);
       state.selectedId = inserted.id;
       for (const other of midLayer.getLayers()) if (other !== handle) midLayer.removeLayer(other);
@@ -632,6 +695,8 @@ function toggleLeg(id) {
   if (i < 1) return;
   const p = state.points[i];
   p.follow = !p.follow;
+  p.auto = false; // chosen for this segment, so the detour rule leaves it alone
+  delete p.detour;
   const key = legKey(state.points[i - 1], p);
   if (routes.get(key)?.status === 'error') routes.delete(key); // try again
   commit();
@@ -660,7 +725,7 @@ function setStat(sel, value, unit = '') {
 // driving takes each road-following segment's time from its router (which knows road speeds)
 // and times straight segments at a flat average.
 function currentTimeline() {
-  if (state.mode !== 'car') return timeline(state.mode, elevReady() ? elev.samples : null, geom.total);
+  if (state.mode !== 'car') return timeline(state.mode, elevReady() ? elev.samples : null, geom.total, state.runKmh);
   const out = [{ d: 0, t: 0 }];
   for (let i = 1; i < state.points.length; i++) {
     const length = geom.wpCum[i] - geom.wpCum[i - 1];
@@ -716,9 +781,9 @@ function renderList() {
         <span class="wp-badge wp-${kindOf(i, n)}" aria-hidden="true">${i + 1}</span>
         <div class="wp-body">
           <input class="wp-name" type="text" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Name of waypoint ${i + 1}">
-          <div class="wp-meta"><span class="wp-cum" title="Distance from start"></span><button type="button" class="wp-leg"></button><span class="wp-elev" title="Elevation"></span></div>
+          <div class="wp-meta"><span class="wp-cum" title="Distance from start"></span><button type="button" class="badge wp-leg" data-variant="outline"></button><span class="wp-elev" title="Elevation"></span></div>
         </div>
-        <button type="button" class="icon-btn wp-del" title="Delete waypoint" aria-label="Delete waypoint ${i + 1}">${ICONS.x}</button>`;
+        <button type="button" class="btn wp-del" data-variant="ghost" data-size="icon-sm" aria-label="Delete waypoint ${i + 1}">${ICONS.x}</button>`;
       const input = li.querySelector('.wp-name');
       input.value = p.name;
       input.placeholder = placeholderName(i, n);
@@ -730,8 +795,11 @@ function renderList() {
   renderListMetrics();
 }
 
+const LEG_VARIANT = { path: 'secondary', line: 'outline', detour: 'outline', pending: 'outline', error: 'destructive' };
 const LEG_TITLE = {
   line: () => 'Straight line from the previous waypoint. Click to follow paths instead.',
+  detour: (leg) =>
+    `Drawn straight: following paths would be ${leg.detour.toFixed(1)}× longer, which usually means a crossing or path is missing from the map. Click to follow paths anyway.`,
   path: () => `Follows ${MODES[state.mode].activity.toLowerCase()} paths (${ENGINES[state.engine].label}). Click for a straight line.`,
   pending: () => 'Finding a path… Click for a straight line instead.',
   error: (leg) => `Couldn’t follow paths: ${leg.error} Click for a straight line.`,
@@ -749,8 +817,9 @@ function renderListMetrics() {
     legEl.hidden = i === 0;
     if (i > 0) {
       const leg = legOf(i);
-      legEl.className = `wp-leg is-${leg.kind}`;
-      legEl.innerHTML = `${leg.kind === 'line' ? ICONS.straight : ICONS.path}<span></span>`;
+      legEl.dataset.kind = leg.kind;
+      legEl.dataset.variant = LEG_VARIANT[leg.kind];
+      legEl.innerHTML = `${leg.kind === 'line' || leg.kind === 'detour' ? ICONS.straight : ICONS.path}<span></span>`;
       legEl.lastChild.textContent = `+${formatDistance(cum[i] - cum[i - 1], state.units)}`;
       legEl.title = LEG_TITLE[leg.kind](leg);
       legEl.setAttribute('aria-label', legEl.title);
@@ -905,13 +974,14 @@ function applyHash(hash) {
   }
   applyingHash = true;
   state.points = parsed
-    ? parsed.points.map((p, i) => makePoint(p.lat, p.lng, parsed.names[i] || '', i > 0 && parsed.follow[i - 1]))
+    ? parsed.points.map((p, i) => makePoint(p.lat, p.lng, parsed.names[i] || '', i > 0 && parsed.follow[i - 1], false))
     : [];
   state.title = parsed?.title || '';
   state.selectedId = null;
   if (parsed) {
     if (parsed.units) state.units = parsed.units;
     if (MODES[parsed.mode]) state.mode = parsed.mode;
+    if (parsed.runKmh) state.runKmh = parsed.runKmh;
     if (ENGINES[parsed.engine]) state.engine = parsed.engine;
     if (state.points.length > 1) state.follow = state.points[state.points.length - 1].follow;
     setBaseLayer(LAYERS[parsed.layer] ? parsed.layer : DEFAULT_LAYER);
@@ -1001,14 +1071,14 @@ function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name) => cs.getPropertyValue(name).trim();
   return {
-    line: v('--accent'),
-    fillTop: v('--profile-fill-top'),
-    fillBottom: v('--profile-fill-bottom'),
-    grid: v('--line'),
-    text: v('--muted'),
-    mark: v('--muted'),
-    hover: v('--ink'),
-    bg: v('--panel'),
+    line: v('--mt-text-accent'),
+    fillTop: v('--mt-profile-top'),
+    fillBottom: v('--mt-profile-bottom'),
+    grid: v('--border'),
+    text: v('--muted-foreground'),
+    mark: v('--muted-foreground'),
+    hover: v('--foreground'),
+    bg: v('--background'),
   };
 }
 
@@ -1137,7 +1207,10 @@ $('#reverse').addEventListener('click', () => {
   // Each point carries the kind of the segment arriving at it, so the kinds shift by one.
   const old = state.points;
   const n = old.length;
-  state.points = old.map((_, j) => ({ ...old[n - 1 - j], follow: j > 0 && old[n - j].follow }));
+  state.points = old.map((_, j) => {
+    const { follow, auto, detour } = j > 0 ? old[n - j] : { follow: false, auto: true };
+    return { ...old[n - 1 - j], follow, auto, detour };
+  });
   commit();
 });
 $('#loop').addEventListener('click', () => {
@@ -1149,7 +1222,7 @@ $('#outback').addEventListener('click', () => {
   // The way back retraces each segment, straight or along paths as it was on the way out.
   const pts = state.points;
   const back = [];
-  for (let i = pts.length - 2; i >= 0; i--) back.push(makePoint(pts[i].lat, pts[i].lng, '', pts[i + 1].follow));
+  for (let i = pts.length - 2; i >= 0; i--) back.push(makePoint(pts[i].lat, pts[i].lng, '', pts[i + 1].follow, pts[i + 1].auto));
   pts.push(...back);
   commit();
 });
@@ -1157,11 +1230,22 @@ $('#clear').addEventListener('click', () => {
   state.points = [];
   state.selectedId = null;
   commit();
-  toast('Route cleared.', { label: 'Undo', run: undo });
+  toast('Route cleared', { action: { label: 'Undo', run: undo } });
 });
 
+// Basecoat button groups as segmented controls: the chosen button is primary, the others outline.
+function press(selector, isOn) {
+  for (const b of document.querySelectorAll(selector)) {
+    const on = isOn(b);
+    b.setAttribute('aria-pressed', String(on));
+    if (on) b.removeAttribute('data-variant');
+    else b.dataset.variant = 'outline';
+  }
+}
+
 function syncUnits() {
-  for (const b of document.querySelectorAll('[data-units]')) b.setAttribute('aria-pressed', String(b.dataset.units === state.units));
+  press('[data-units]', (b) => b.dataset.units === state.units);
+  syncRunSpeed();
   if (scaleControl?.units === state.units) return;
   scaleControl?.remove();
   scaleControl = L.control.scale({
@@ -1186,20 +1270,22 @@ for (const b of document.querySelectorAll('[data-units]')) {
 }
 
 function syncRouteControls() {
-  for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
-  for (const b of document.querySelectorAll('[data-engine]')) b.setAttribute('aria-pressed', String(b.dataset.engine === state.engine));
+  press('[data-mode]', (b) => b.dataset.mode === state.mode);
+  press('[data-engine]', (b) => b.dataset.engine === state.engine);
   const legs = state.points.slice(1);
   const following = legs.filter((p) => p.follow).length;
-  const box = $('#follow-toggle');
-  box.checked = legs.length ? following === legs.length : state.follow;
-  box.indeterminate = following > 0 && following < legs.length;
-  $('#engine-switch').classList.toggle('is-off', !box.checked && !box.indeterminate);
+  $('#follow-toggle').checked = state.follow;
+  // Note the exceptions: segments switched on their own, or straightened as detours.
+  $('#follow-note').textContent = legs.length && following !== (state.follow ? legs.length : 0) ? `· ${following} of ${legs.length}` : '';
+  $('#engine-switch').classList.toggle('is-off', !state.follow && following === 0);
+  syncRunSpeed();
 }
 
 for (const b of document.querySelectorAll('[data-mode]')) {
   b.addEventListener('click', () => {
     state.mode = b.dataset.mode;
     prefs.set('mode', state.mode);
+    reconsiderDetours();
     render(); // paths depend on the mode, so routed segments are routed again
   });
 }
@@ -1207,6 +1293,7 @@ for (const b of document.querySelectorAll('[data-engine]')) {
   b.addEventListener('click', () => {
     state.engine = b.dataset.engine;
     prefs.set('engine', state.engine);
+    reconsiderDetours();
     render();
   });
 }
@@ -1215,8 +1302,44 @@ for (const b of document.querySelectorAll('[data-engine]')) {
 $('#follow-toggle').addEventListener('change', (e) => {
   state.follow = e.target.checked;
   prefs.set('follow', state.follow);
-  for (const p of state.points.slice(1)) p.follow = state.follow;
+  for (const p of state.points.slice(1)) {
+    p.follow = state.follow;
+    p.auto = true;
+    delete p.detour;
+  }
   commit();
+});
+
+/* ----- running speed ----- */
+
+const MI = 1.609344;
+const runInput = $('#run-speed');
+
+function syncRunSpeed() {
+  const field = $('#run-speed-field');
+  field.hidden = state.mode !== 'run';
+  if (field.hidden) return;
+  const imperial = state.units === 'imperial';
+  const shown = imperial ? state.runKmh / MI : state.runKmh;
+  if (document.activeElement !== runInput) runInput.value = shown.toFixed(1);
+  $('#run-speed-unit').textContent = imperial ? 'mph' : 'km/h';
+  const secs = Math.round(3600 / shown);
+  $('#run-pace').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} /${imperial ? 'mi' : 'km'}`;
+}
+
+runInput.addEventListener('input', () => {
+  const v = Number(runInput.value);
+  const kmh = state.units === 'imperial' ? v * MI : v;
+  if (!(kmh >= 3 && kmh <= 40)) return; // keep the last good speed while typing
+  state.runKmh = kmh;
+  prefs.set('runKmh', kmh);
+  syncRunSpeed();
+  renderStats();
+  writeHashSoon();
+});
+runInput.addEventListener('change', () => {
+  syncRunSpeed();
+  writeHash();
 });
 
 const titleEl = $('#title');
@@ -1373,6 +1496,7 @@ let exportToken = 0;
 function exportOptions() {
   return {
     size: exportDialog.querySelector('input[name="exp-size"]:checked')?.value || 'landscape',
+    framing: exportDialog.querySelector('input[name="exp-frame"]:checked')?.value || 'close',
     stats: $('#exp-stats').checked,
     profile: $('#exp-profile').checked,
     numbers: $('#exp-numbers').checked,
@@ -1427,6 +1551,8 @@ const savedExport = prefs.get('export');
 if (savedExport) {
   const radio = exportDialog.querySelector(`input[name="exp-size"][value="${savedExport.size}"]`);
   if (radio && EXPORT_SIZES[savedExport.size]) radio.checked = true;
+  const frame = exportDialog.querySelector(`input[name="exp-frame"][value="${savedExport.framing}"]`);
+  if (frame && FRAMINGS[savedExport.framing]) frame.checked = true;
   for (const k of ['stats', 'profile', 'numbers', 'soften']) if (k in savedExport) $(`#exp-${k}`).checked = !!savedExport[k];
 }
 if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;
@@ -1497,6 +1623,14 @@ for (const id of KEYED) {
   });
 }
 
+const detourSelect = $('#detour-limit');
+detourSelect.value = String(detourLimit());
+detourSelect.addEventListener('change', () => {
+  prefs.set('detourLimit', Number(detourSelect.value));
+  reconsiderDetours();
+  render();
+});
+
 $('#settings-btn').addEventListener('click', () => {
   renderQuota();
   $('#settings-dialog').showModal();
@@ -1553,23 +1687,19 @@ $('#sidebar-close').addEventListener('click', () => openSidebar(false));
 $('#scrim').addEventListener('click', () => openSidebar(false));
 matchMedia('(max-width: 820px)').addEventListener('change', () => openSidebar(false));
 
-let toastTimer = 0;
-function toast(text, action) {
-  const el = $('#toast');
-  el.replaceChildren(text);
-  if (action) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = action.label;
-    b.addEventListener('click', () => {
-      action.run();
-      el.classList.remove('show');
-    });
-    el.append(b);
-  }
-  el.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), action ? 6000 : 2800);
+// Notifications through Basecoat's toaster. `action` is { label, run }.
+function toast(title, { description, action, category = 'info', duration } = {}) {
+  const toaster = $('#toaster');
+  if (typeof toaster.toast !== 'function') window.basecoat?.initAll?.();
+  if (typeof toaster.toast !== 'function') return console.info(title, description || '');
+  const el = toaster.toast({
+    title,
+    description,
+    category,
+    duration: duration ?? (action ? 6000 : 3000),
+    action: action && { label: action.label },
+  });
+  if (action) el.querySelector('[data-toast-action]')?.addEventListener('click', action.run);
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1589,6 +1719,11 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') {
     select(null);
   }
+});
+
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  document.documentElement.classList.toggle('dark', e.matches);
+  renderProfile();
 });
 
 /* ---------- start ---------- */

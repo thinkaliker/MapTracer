@@ -43,7 +43,17 @@ function project(lat, lng) {
   return [((lng + 180) / 360) * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256];
 }
 
-function fitView(points, W, H, pad) {
+// How much map to show around the route, as a border on every side: at least `min` metres, or a
+// share of the route's larger extent, whichever is more. "tight" is the closest: a 100 ft border.
+export const FRAMINGS = {
+  tight: { label: 'Tight', min: 30.48, share: 0 },
+  close: { label: 'Close', min: 60, share: 0.06 },
+  balanced: { label: 'Balanced', min: 150, share: 0.15 },
+  wide: { label: 'Wide', min: 400, share: 0.4 },
+};
+const MAX_EXPORT_ZOOM = 19;
+
+function fitView(points, W, H, framing, inset) {
   const pr = points.map((p) => project(p.lat, p.lng));
   const xs = pr.map((p) => p[0]);
   const ys = pr.map((p) => p[1]);
@@ -51,10 +61,18 @@ function fitView(points, W, H, pad) {
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  const fits = [];
-  if (maxX > minX) fits.push(Math.log2((W - 2 * pad) / (maxX - minX)));
-  if (maxY > minY) fits.push(Math.log2((H - 2 * pad) / (maxY - minY)));
-  const z = clamp(Math.min(16, ...fits), 1, 17);
+  // Metres per world unit (256 to the globe at zoom 0) at the route's middle latitude.
+  const midLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
+  const metresPerUnit = (40075016.686 * Math.cos((midLat * Math.PI) / 180)) / 256;
+  const span = Math.max(maxX - minX, maxY - minY) * metresPerUnit;
+  const f = FRAMINGS[framing] || FRAMINGS.close;
+  const border = Math.max(f.min, span * f.share) / metresPerUnit;
+  // The border is in map distance; `inset` keeps markers clear of the image edge on top of it.
+  const z = clamp(
+    Math.log2(Math.min((W - 2 * inset) / (maxX - minX + 2 * border), (H - 2 * inset) / (maxY - minY + 2 * border))),
+    1,
+    MAX_EXPORT_ZOOM,
+  );
   const k = 2 ** z;
   return { z, k, left: ((minX + maxX) / 2) * k - W / 2, top: ((minY + maxY) / 2) * k - H / 2 };
 }
@@ -225,7 +243,8 @@ const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
 /**
  * Draws the export into `canvas`. `line` is the full route and `points` its waypoints;
  * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
- * `credits` lists any routing services used. options: { size, stats, profile, numbers, soften }
+ * `credits` lists any routing services used.
+ * options: { size, framing, stats, profile, numbers, soften }
  */
 export async function renderRouteImage(canvas, opts) {
   const { line, points, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], options } = opts;
@@ -262,7 +281,7 @@ export async function renderRouteImage(canvas, opts) {
   // Map.
   ctx.fillStyle = C.mapBg;
   ctx.fillRect(0, 0, W, mapH);
-  const view = fitView(line, W, mapH, Math.round(Math.min(W, mapH) * 0.09 + 24 * s));
+  const view = fitView(line, W, mapH, options.framing, Math.round(22 * s));
   const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
   const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
   ctx.save();

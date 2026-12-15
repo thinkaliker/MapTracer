@@ -8,10 +8,15 @@ import { clamp } from './geo.js';
 
 export const MODES = {
   walk: { label: 'Walk', activity: 'Walking', gpx: 'hiking' },
+  run: { label: 'Run', activity: 'Running', gpx: 'running' },
   bike: { label: 'Bike', activity: 'Cycling', gpx: 'cycling' },
   car: { label: 'Car', activity: 'Driving', gpx: 'driving' },
 };
 export const DEFAULT_MODE = 'walk';
+export const DEFAULT_RUN_KMH = 10; // 6:00 per km
+
+/** Which mode's paths a mode follows: running uses walking's. */
+export const routeMode = (mode) => (mode === 'run' ? 'walk' : mode);
 
 const KMH = 1 / 3.6;
 
@@ -19,6 +24,11 @@ const KMH = 1 / 3.6;
 // slower on climbs and steep descents.
 function walkSpeed(grade) {
   return 6 * Math.exp(-3.5 * Math.abs(clamp(grade, -1, 1) + 0.05)) * KMH;
+}
+
+// Running: the speed you set on the flat, scaled by hills in the same proportion as walking.
+function runSpeed(grade, flatKmh = DEFAULT_RUN_KMH) {
+  return flatKmh * KMH * (walkSpeed(grade) / walkSpeed(0));
 }
 
 // A recreational rider holding a steady 110 W: the speed at which that power balances rolling
@@ -45,19 +55,19 @@ function bikeSpeed(grade) {
 // Segments that follow roads use the router's own travel time instead (see app.js).
 const CAR_SPEED = 60 * KMH;
 
-const SPEED = { walk: walkSpeed, bike: bikeSpeed, car: () => CAR_SPEED };
+const SPEED = { walk: walkSpeed, run: runSpeed, bike: bikeSpeed, car: () => CAR_SPEED };
 
-/** Speed in m/s for a mode on a grade (rise / run). */
-export function speedFor(mode, grade = 0) {
-  return (SPEED[mode] || walkSpeed)(grade);
+/** Speed in m/s for a mode on a grade (rise / run); `runKmh` is the running speed on the flat. */
+export function speedFor(mode, grade = 0, runKmh = DEFAULT_RUN_KMH) {
+  return (SPEED[mode] || walkSpeed)(grade, runKmh);
 }
 
 /**
  * Cumulative moving time along the route, as [{d, t}] in metres and seconds.
  * `samples` is the elevation profile ([{d, e}]); without one the route is treated as flat.
  */
-export function timeline(mode, samples, total) {
-  const speed = SPEED[mode] || walkSpeed;
+export function timeline(mode, samples, total, runKmh = DEFAULT_RUN_KMH) {
+  const speed = (grade) => speedFor(mode, grade, runKmh);
   if (!(samples?.length > 1)) return [{ d: 0, t: 0 }, { d: total, t: total / speed(0) }];
   const out = [{ d: samples[0].d, t: 0 }];
   let t = 0;
