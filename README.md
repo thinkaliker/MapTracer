@@ -41,15 +41,15 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 There is no server or account of its own, and no API key is needed. The site is static files,
 and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
 
-```
-#r=<waypoints>&n=<names>&f=<segments that follow paths>&e=osrm|local&t=<title>&u=km|mi&m=walk|run|bike|car&s=<run km/h>&l=<layer>&o=<overlays>
-```
-
-`r` uses Google's [encoded polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm)
-algorithm at 1e-5° precision (about 1 m), written in the URL-safe base64 alphabet so nothing needs
-escaping. A 20-waypoint route is roughly 150 characters. `f` packs one bit per segment into the
-same alphabet. Routed paths aren't stored in the link: whoever opens it routes the segments again.
-See [`js/codec.js`](js/codec.js).
+Everything, including waypoints, which segments follow paths, names, title and settings, is
+bit-packed into one code written in the URL-safe base64 alphabet (`A–Z a–z 0–9 - _`). For example:
+`#IV-gTcY9ckWWMG4qoclWBf91H42qd…`. Settings are stored as indexes (walk 0, run 1, bike 2, car 3…)
+and cost nothing when they're the defaults; coordinates are 1e-5° (about 1 m), the first in full and
+each later one as a change from the one before, in an Exp-Golomb code tuned to the route; text uses
+6 bits a character when it can. A 6-bit checksum means a cut-off or mangled link is refused rather
+than loaded wrong. Routed paths aren't stored: whoever opens the link routes the segments again.
+The full layout is at the top of [`js/codec.js`](js/codec.js). Links in the earlier readable
+`#r=…&n=…&t=…` format still open.
 
 The browser talks directly to these public services:
 

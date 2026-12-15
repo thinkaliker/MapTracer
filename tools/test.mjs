@@ -41,6 +41,7 @@ test('polyline codec round-trips at 1e-5 precision', () => {
 test('encoded route uses only URL-safe characters', () => {
   const pts = Array.from({ length: 200 }, (_, i) => ({ lat: Math.sin(i) * 80, lng: Math.cos(i * 1.7) * 179 }));
   assert.match(encodePoints(pts), /^[A-Za-z0-9_-]+$/);
+  assert.match(buildHash({ points: pts, title: 'Ünïcödé & #stuff', units: 'imperial', overlays: [] }), /^[A-Za-z0-9_-]+$/);
 });
 
 test('random routes round-trip exactly after rounding', () => {
@@ -49,11 +50,12 @@ test('random routes round-trip exactly after rounding', () => {
       lat: Math.round((Math.random() * 170 - 85) * 1e5) / 1e5,
       lng: Math.round((Math.random() * 360 - 180) * 1e5) / 1e5,
     }));
-    const back = decodePoints(encodePoints(pts));
-    back.forEach((p, i) => {
-      assert.ok(Math.abs(p.lat - pts[i].lat) < 1e-9);
-      assert.ok(Math.abs(p.lng - pts[i].lng) < 1e-9);
-    });
+    for (const back of [decodePoints(encodePoints(pts)), parseHash(buildHash({ points: pts, title: '', overlays: [] })).points]) {
+      back.forEach((p, i) => {
+        assert.ok(Math.abs(p.lat - pts[i].lat) < 1e-9);
+        assert.ok(Math.abs(p.lng - pts[i].lng) < 1e-9);
+      });
+    }
   }
 });
 
@@ -61,69 +63,110 @@ test('damaged routes throw instead of loading garbage', () => {
   assert.throws(() => decodePoints('ab*c'));
   const s = encodePoints([{ lat: 10.5, lng: 20.25 }]);
   assert.throws(() => decodePoints(s.slice(0, -1)));
+  const hash = buildHash({ points: [{ lat: 32.7, lng: -117.1 }, { lat: 32.71, lng: -117.12 }], title: 'Loop', overlays: [] });
+  assert.throws(() => parseHash('#' + hash.slice(0, -2)), 'cut short');
+  for (let i = 0; i < hash.length; i++) {
+    const c = hash[i] === 'A' ? 'B' : 'A';
+    assert.throws(() => parseHash('#' + hash.slice(0, i) + c + hash.slice(i + 1)), `changed character ${i}`);
+  }
 });
 
-test('hash carries names, title, units, layer and overlays', () => {
+test('the packed link carries every field', () => {
   const state = {
     points: [
       { lat: 1, lng: 2, name: 'Trailhead, north' },
       { lat: 1.1, lng: 2.1, name: '', follow: true },
-      { lat: 1.2, lng: 2.2, name: 'Summit & café = 100%', follow: false },
-      { lat: 1.3, lng: 2.3, name: '', follow: true },
+      { lat: 1.2, lng: 2.2, name: 'Summit & café = 100% 🏔️', follow: false },
+      { lat: 1.3, lng: 2.3, name: 'Lookout 2', follow: true },
     ],
     title: 'Sunday loop #3',
     units: 'imperial',
-    mode: 'bike',
+    mode: 'run',
+    runKmh: 11.25,
     engine: 'local',
-    layer: 'topo',
-    overlays: ['hiking'],
+    layer: 'sat',
+    overlays: ['hiking', 'cycling'],
   };
-  const hash = buildHash(state);
-  assert.ok(!hash.includes('#'), 'no raw # in the fragment');
-  const parsed = parseHash('#' + hash);
+  const parsed = parseHash('#' + buildHash(state));
   assert.equal(parsed.title, 'Sunday loop #3');
-  assert.equal(parsed.units, 'imperial');
-  assert.equal(parsed.layer, 'topo');
-  assert.deepEqual(parsed.overlays, ['hiking']);
-  assert.deepEqual(parsed.names, ['Trailhead, north', '', 'Summit & café = 100%']);
-  assert.equal(parsed.points.length, 4);
-  assert.equal(parsed.mode, 'bike');
-  assert.equal(parsed.engine, 'local');
+  assert.deepEqual(parsed.names, ['Trailhead, north', '', 'Summit & café = 100% 🏔️', 'Lookout 2']);
   assert.deepEqual(parsed.follow, [true, false, true]);
-});
-
-test('segment flags survive any length, and are omitted when all straight', () => {
-  for (const n of [2, 6, 7, 13, 50]) {
-    const flags = Array.from({ length: n - 1 }, (_, i) => i % 3 === 0 || i === n - 2);
-    const points = Array.from({ length: n }, (_, i) => ({ lat: i / 100, lng: i / 50, name: '', follow: i > 0 && flags[i - 1] }));
-    const parsed = parseHash(buildHash({ points, title: '', units: 'metric', layer: 'osm', overlays: [] }));
-    assert.deepEqual(parsed.follow, flags, `n=${n}`);
-  }
-  const straight = [{ lat: 0, lng: 0 }, { lat: 1, lng: 1, follow: false }];
-  assert.ok(!buildHash({ points: straight, title: '', units: 'metric', overlays: [] }).includes('f='));
-  assert.deepEqual(parseHash('#r=' + encodePoints(straight)).follow, [false]); // older links
-});
-
-test('settings equal to their defaults are left out, and read back as defaults', () => {
-  const points = [{ lat: 1, lng: 2 }, { lat: 1.01, lng: 2.01 }];
-  const base = { points, title: '', overlays: [] };
-  const hash = buildHash({ ...base, units: 'metric', mode: 'walk', runKmh: 10, engine: 'osrm', layer: 'osm' });
-  assert.equal(hash, 'r=' + encodePoints(points));
-  const parsed = parseHash('#' + hash);
   assert.deepEqual(
-    [parsed.units, parsed.mode, parsed.engine, parsed.layer, parsed.runKmh],
-    ['metric', 'walk', 'osrm', 'osm', 10],
+    [parsed.units, parsed.mode, parsed.runKmh, parsed.engine, parsed.layer, parsed.overlays],
+    ['imperial', 'run', 11.3, 'local', 'sat', ['hiking', 'cycling']],
   );
-  assert.equal(buildHash({ ...base, units: 'metric', mode: 'run', runKmh: 10.04, engine: 'osrm', layer: 'osm' }), hash + '&m=run');
-  // Links from before defaults were dropped still read the same.
-  const old = parseHash(`#${hash}&e=local&u=mi&m=bike&l=topo`);
-  assert.deepEqual([old.units, old.mode, old.engine, old.layer], ['imperial', 'bike', 'local', 'topo']);
+  assert.deepEqual(parsed.points.map((p) => [p.lat, p.lng]), [[1, 2], [1.1, 2.1], [1.2, 2.2], [1.3, 2.3]]);
 });
 
-test('empty route gives an empty hash; foreign hashes are ignored', () => {
+test('every mode, router, layer and overlay set survives', () => {
+  const points = [{ lat: 0, lng: 0 }, { lat: 0.01, lng: 0.01, follow: true }];
+  for (const mode of ['walk', 'run', 'bike', 'car'])
+    for (const engine of ['osrm', 'local'])
+      for (const layer of ['osm', 'topo', 'cyclosm', 'hot', 'sat'])
+        for (const overlays of [[], ['hiking'], ['cycling'], ['hiking', 'cycling']])
+          for (const units of ['metric', 'imperial']) {
+            const p = parseHash('#' + buildHash({ points, title: '', units, mode, runKmh: 8.5, engine, layer, overlays }));
+            assert.deepEqual([p.mode, p.engine, p.layer, p.overlays, p.units], [mode, engine, layer, overlays, units]);
+            assert.equal(p.runKmh, mode === 'run' ? 8.5 : 10);
+          }
+});
+
+test('defaults cost nothing, and a missing setting reads back as its default', () => {
+  const points = [{ lat: 32.7, lng: -117.1 }, { lat: 32.71, lng: -117.12 }];
+  const base = { points, title: '', overlays: [] };
+  const plain = buildHash({ ...base, units: 'metric', mode: 'walk', runKmh: 10, engine: 'osrm', layer: 'osm' });
+  const parsed = parseHash('#' + plain);
+  assert.deepEqual([parsed.units, parsed.mode, parsed.engine, parsed.layer, parsed.runKmh], ['metric', 'walk', 'osrm', 'osm', 10]);
+  const custom = buildHash({ ...base, units: 'imperial', mode: 'walk', engine: 'osrm', layer: 'osm' });
+  assert.ok(custom.length > plain.length && custom.length <= plain.length + 2, `${plain.length} vs ${custom.length}`);
+  // Run at the default speed doesn't spend 9 bits on it.
+  const run = buildHash({ ...base, mode: 'run', runKmh: 10 });
+  assert.equal(parseHash('#' + run).runKmh, 10);
+  assert.ok(run.length < buildHash({ ...base, mode: 'run', runKmh: 12 }).length);
+});
+
+test('a waypoint on a wrapped world copy stays in place', () => {
+  const pts = [{ lat: 51.5, lng: 361.25 }, { lat: 51.6, lng: 362 }];
+  const back = parseHash('#' + buildHash({ points: pts, title: '', overlays: [] })).points;
+  assert.ok(Math.abs(back[0].lng - 1.25) < 1e-9 && Math.abs(back[1].lng - 2) < 1e-9);
+});
+
+test('a title-only route, and an empty one', () => {
+  assert.equal(parseHash('#' + buildHash({ points: [], title: 'Ideas', overlays: [] })).title, 'Ideas');
   assert.equal(buildHash({ points: [], title: '', units: 'metric', layer: 'osm', overlays: [] }), '');
+});
+
+test('older readable links still open', () => {
+  const r = encodePoints([{ lat: 1, lng: 2 }, { lat: 1.1, lng: 2.1 }, { lat: 1.2, lng: 2.2 }]);
+  const old = parseHash(`#r=${r}&n=Start,,End%2C%20top&f=g&e=local&t=Old%20one&u=mi&m=run&s=11&l=topo&o=hiking`);
+  assert.deepEqual(old.names, ['Start', '', 'End, top']);
+  assert.deepEqual(old.follow, [true, false]);
+  assert.deepEqual([old.title, old.units, old.mode, old.runKmh, old.engine, old.layer], ['Old one', 'imperial', 'run', 11, 'local', 'topo']);
+  const bare = parseHash(`#r=${r}`);
+  assert.deepEqual([bare.units, bare.mode, bare.engine, bare.layer], ['metric', 'walk', 'osrm', 'osm']);
+});
+
+test('ordinary page anchors are not mistaken for routes', () => {
   assert.equal(parseHash('#section-2'), null);
+  assert.equal(parseHash('#top'), null);
   assert.equal(parseHash(''), null);
+  assert.equal(parseHash('#foo bar'), null);
+});
+
+test('packed links are shorter than the readable ones', () => {
+  let seed = 3;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let lat = 32.7157;
+  let lng = -117.1611;
+  const points = [];
+  for (let i = 0; i < 20; i++) {
+    points.push({ lat, lng, name: i === 10 ? 'Summit' : '', follow: i > 0 });
+    lat += ((150 + rnd() * 450) * Math.cos(rnd() * 6.28)) / 111000;
+    lng += ((150 + rnd() * 450) * Math.sin(rnd() * 6.28)) / 93500;
+  }
+  const packed = buildHash({ points, title: 'Lunch walk', units: 'imperial', mode: 'run', runKmh: 11, engine: 'osrm', layer: 'topo', overlays: ['hiking'] });
+  const readable = `r=${encodePoints(points)}&n=${',,,,,,,,,,Summit'}&f=-_A&t=Lunch%20walk&u=mi&m=run&s=11&l=topo&o=hiking`;
+  assert.ok(packed.length < readable.length * 0.85, `${packed.length} vs ${readable.length}`);
 });
 
 test('haversine matches known distances', () => {
@@ -224,14 +267,6 @@ test('running: your speed on the flat, hills as for walking, walking paths', () 
   assert.ok(Math.abs(flat[1].t - 3000) < 1e-6); // 10 km at 12 km/h is 50 minutes
   assert.equal(routeMode('run'), 'walk');
   assert.equal(routeMode('bike'), 'bike');
-});
-
-test('running speed rides along in the link', () => {
-  const points = [{ lat: 0, lng: 0 }, { lat: 0.01, lng: 0.01 }];
-  const hash = buildHash({ points, title: '', units: 'metric', mode: 'run', runKmh: 11.25, layer: 'osm', overlays: [] });
-  assert.match(hash, /m=run&s=11.3/);
-  assert.equal(parseHash('#' + hash).runKmh, 11.3);
-  assert.ok(!buildHash({ points, title: '', units: 'metric', mode: 'walk', runKmh: 11, overlays: [] }).includes('s='));
 });
 
 test('durations read as minutes, then h:mm', () => {
