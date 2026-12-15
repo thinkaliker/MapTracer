@@ -57,17 +57,16 @@ export function pointAtDistance(points, cum, d) {
 }
 
 /**
- * Distances (metres) at which to sample elevation: evenly spaced, no closer than
- * `minSpacing`, at most `maxSamples`, plus every waypoint so the profile's corners
- * line up with them.
+ * Distances (metres) at which to sample elevation along a route of length `total`: evenly
+ * spaced, no closer than `minSpacing`, at most `maxSamples`, plus the `marks` (waypoints) so
+ * the profile's corners line up with them.
  */
-export function sampleDistances(cum, maxSamples = 800, minSpacing = 10) {
-  const total = cum[cum.length - 1] || 0;
-  if (cum.length < 2 || total <= 0) return [];
+export function sampleDistances(total, marks = [], maxSamples = 800, minSpacing = 10) {
+  if (!(total > 0)) return [];
   const steps = Math.max(1, Math.min(maxSamples - 1, Math.ceil(total / minSpacing)));
   const all = [];
   for (let i = 0; i <= steps; i++) all.push((total * i) / steps);
-  all.push(...cum);
+  all.push(...marks);
   all.sort((a, b) => a - b);
   const out = [];
   for (const d of all) if (!out.length || d - out[out.length - 1] > 0.5) out.push(d);

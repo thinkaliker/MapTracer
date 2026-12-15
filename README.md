@@ -1,8 +1,8 @@
 # MapTracer
 
-Draw your own route on OpenStreetMap, one waypoint at a time. No snapping or route finding:
-waypoints are joined with straight lines in the order you click them, so you can measure exactly
-the line you have in mind.
+Draw your own route on OpenStreetMap, one waypoint at a time. Waypoints are joined in the order
+you click them, either with straight lines, so you can measure exactly the line you have in mind,
+or along OSM ways for walking, cycling or driving. You choose per route, and per segment.
 
 **https://thinkaliker.github.io/MapTracer/**
 
@@ -11,26 +11,39 @@ the line you have in mind.
 - **Edit the list**: the sidebar lists every waypoint with its distance from the start, the
   length of the leg and its elevation. Drag to reorder (or use ↑/↓ on the handle), rename, or
   delete. Reverse, close the loop, out-and-back, and undo/redo (Ctrl/⌘+Z) are in the toolbar.
-- **Measure**: total distance plus ascent and descent, in km/m or mi/ft.
+- **Follow paths, or don't**: switch on "Follow paths" and segments follow OSM ways for the
+  chosen mode; the button beside each segment's length in the list flips just that segment back
+  to a straight line (say, to cut across a field). Two routers, picked per route: FOSSGIS's public
+  **OSRM** server, or **in-browser** routing that downloads the ways from Overpass and searches
+  them in the page.
+- **Walk, bike or car**: sets which ways a followed segment may use (walking prefers sidewalks and
+  footpaths, cycling prefers cycleways and quiet roads, driving keeps to roads and one-way rules)
+  and the moving-time estimate (see below).
+- **Measure**: distance along the route, ascent and descent, and moving time, in km/m or mi/ft.
 - **Elevation profile**: hover it, or the route, to see distance, height and grade at any point.
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
   optional Waymarked Trails hiking and cycling overlays.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, or a GPX track for Garmin, Strava, Komoot and the like.
+- **Install it**: MapTracer is a PWA. Install it from the button in the panel (or your browser's
+  Install / Add to Home Screen) and it opens offline and reopens the route you had last. Tiles,
+  elevation and routing still need a connection.
 
 ## Entirely client-side
 
-There is no server, account or API key. The site is static files, and the route is encoded in the
-URL fragment (after the `#`), which browsers never send to a server.
+There is no server or account of its own, and no API key is needed. The site is static files,
+and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
 
 ```
-#r=<waypoints>&n=<names>&t=<title>&u=km|mi&l=<layer>&o=<overlays>
+#r=<waypoints>&n=<names>&f=<segments that follow paths>&e=osrm|local&t=<title>&u=km|mi&m=walk|bike|car&l=<layer>&o=<overlays>
 ```
 
 `r` uses Google's [encoded polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm)
 algorithm at 1e-5° precision (about 1 m), written in the URL-safe base64 alphabet so nothing needs
-escaping. A 20-waypoint route is roughly 150 characters. See [`js/codec.js`](js/codec.js).
+escaping. A 20-waypoint route is roughly 150 characters. `f` packs one bit per segment into the
+same alphabet. Routed paths aren't stored in the link: whoever opens it routes the segments again.
+See [`js/codec.js`](js/codec.js).
 
 The browser talks directly to these public services:
 
@@ -39,10 +52,35 @@ The browser talks directly to these public services:
 | Map tiles | OpenStreetMap, OpenTopoMap, CyclOSM, OSM France (HOT), Esri World Imagery, Waymarked Trails |
 | Elevation | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS Open Data (Terrarium PNGs, decoded in a canvas) |
 | Place search | [Nominatim](https://nominatim.org), only when you press Enter in the search box |
+| Routing (OSRM) | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html): free, keyless, non-commercial, at most 1 request a second (the app queues them), with its credit and a "fix the map" link shown while in use |
+| Routing (in-browser) | OSM ways from Overpass, tried in order: [Private.coffee](https://overpass.private.coffee/) ([privacy](https://overpass.private.coffee/#privacy)), [dresel.systems](https://ovp.dresel.systems/) (North America and Europe), [NextGIS](https://docs.nextgis.com/docs_ngcom/source/services.html#overpass) and [FairwayMapper](https://www.fairwaymapper.com/api-access) if you add your key, then overpass-api.de (50 a day per browser) |
 
 Elevation comes from a terrain model (SRTM, USGS 3DEP, GMTED and others), so it is approximate.
-Ascent and descent ignore changes under 3 m to filter out model noise. Distances are great-circle
-distances between waypoints.
+Ascent and descent ignore changes under 3 m to filter out model noise. Distances are measured
+along the route: great-circle between points.
+
+### In-browser routing and your own keys
+
+The in-browser router downloads every highway in about a 2 km square (z14 tile) around each
+segment as a single Overpass query, builds a graph for the mode and runs A* on it, so segments
+up to a few kilometres work best. Each downloaded area is kept for a week in the browser's Cache
+Storage, so moving a waypoint nearby routes instantly. Walking costs favour sidewalks, whether
+tagged on the road or drawn as their own footways; cycling favours cycleways, bike lanes and
+quiet streets; driving uses typical road speeds (or 90% of `maxspeed`) and obeys one-way rules.
+
+Public Overpass servers are often busy, so a server that fails is skipped for 5 minutes (doubling
+up to an hour). If you have a NextGIS or FairwayMapper key, paste it in **Settings**: it's saved
+only in that browser (never in a shared link), sent only to its own server in the request URL,
+and there's a **Test** button to check it works from a web page. FairwayMapper's free tier is
+2,000 queries a month, so the app stops at 1,800, counted per browser.
+
+### Moving time
+
+- **Walk**: [Tobler's hiking function](https://en.wikipedia.org/wiki/Tobler%27s_hiking_function)
+  over the elevation profile: 5 km/h on the flat, faster on gentle descents, slower uphill.
+- **Bike**: the speed at which a steady 110 W recreational rider balances rolling resistance,
+  gravity and drag on each grade: about 22 km/h on the flat, 4 km/h at worst, 40 km/h at most.
+- **Car**: the router's travel time on segments that follow roads, 60 km/h on straight ones.
 
 ## Development
 
@@ -50,10 +88,12 @@ No build step. Serve the folder and open it:
 
 ```sh
 python3 -m http.server 8000
-node tools/test.mjs   # unit tests for the codec and geometry
+node tools/test.mjs   # unit tests: codec, geometry, timing, routing, PWA file list
 ```
 
 Leaflet 1.9.4 is vendored in `vendor/leaflet`. GitHub Pages serves the `main` branch root.
+The service worker (`sw.js`) is network-first, so deploys need no version bump; if you add a file
+the app needs offline, add it to its `SHELL` list (the tests check every entry exists).
 
 ## Credits
 

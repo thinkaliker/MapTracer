@@ -113,16 +113,19 @@ async function eachLimited(items, limit, fn) {
 }
 
 /**
- * Elevation profile for a list of {lat, lng} waypoints.
- * Returns { points, cum, samples: [{d, e}], wp: [elevation per waypoint], up, down, min, max }.
- * Elevations are metres; any may be null where the dataset has no value.
+ * Elevation profile along a route line (`line`, {lat, lng} points) whose waypoints sit at the
+ * indexes `wpIndex`. Returns { points, cum, marks, samples: [{d, e}], wp, up, down, min, max }:
+ * `cum` is distance along the line at each point, `marks` the waypoints' distances and `wp`
+ * their elevations. Elevations are metres; any may be null where the dataset has no value.
  */
-export async function computeProfile(waypoints) {
-  const points = waypoints.map(({ lat, lng }) => ({ lat, lng }));
+export async function computeProfile(line, wpIndex) {
+  const points = line.map(({ lat, lng }) => ({ lat, lng }));
   const cum = cumulative(points);
-  const ds = sampleDistances(cum);
+  const marks = wpIndex.map((i) => cum[i]);
+  const ds = sampleDistances(cum[cum.length - 1] || 0, marks);
   const coords = ds.map((d) => pointAtDistance(points, cum, d));
-  const everything = coords.concat(points);
+  const waypoints = wpIndex.map((i) => points[i]);
+  const everything = coords.concat(waypoints);
 
   let z = MAX_ZOOM;
   let keys = tileKeys(everything, z);
@@ -132,7 +135,7 @@ export async function computeProfile(waypoints) {
   await eachLimited([...keys], 6, async (key) => grids.set(key, await getTile(key)));
 
   const samples = ds.map((d, i) => ({ d, e: heightAt(grids, z, coords[i].lat, coords[i].lng) }));
-  const wp = points.map((p) => heightAt(grids, z, p.lat, p.lng));
+  const wp = waypoints.map((p) => heightAt(grids, z, p.lat, p.lng));
   let min = null;
   let max = null;
   for (const { e } of samples) {
@@ -141,5 +144,5 @@ export async function computeProfile(waypoints) {
     if (max == null || e > max) max = e;
   }
   const { up, down } = climb(samples.map((s) => s.e));
-  return { points, cum, samples, wp, up, down, min, max };
+  return { points, cum, marks, samples, wp, up, down, min, max };
 }

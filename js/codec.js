@@ -8,7 +8,11 @@
 //      needs percent-escaping when the link is copied or pasted
 //   n  waypoint names, each percent-encoded, comma-separated, trailing blanks dropped
 //   t  route title, percent-encoded
+//   f  which segments follow OSM ways: one bit per segment, packed six to a character in the
+//      same alphabet (omitted when every segment is a straight line)
+//   e  the router for those segments: osrm | local
 //   u  units: km | mi
+//   m  mode of transport: walk | bike | car
 //   l  base layer key
 //   o  overlay keys, comma-separated
 
@@ -68,6 +72,25 @@ export function decodePoints(str) {
   return points;
 }
 
+function packBits(bits) {
+  let out = '';
+  for (let i = 0; i < bits.length; i += 6) {
+    let v = 0;
+    for (let j = 0; j < 6; j++) v = v * 2 + (bits[i + j] ? 1 : 0);
+    out += ALPHABET[v];
+  }
+  return out;
+}
+
+function unpackBits(str, count) {
+  const bits = [];
+  for (const c of str) {
+    const v = INDEX.get(c) ?? 0;
+    for (let j = 5; j >= 0; j--) bits.push(Boolean((v >> j) & 1));
+  }
+  return Array.from({ length: Math.max(0, count) }, (_, i) => bits[i] || false);
+}
+
 const decode = (s) => {
   try {
     return decodeURIComponent(s);
@@ -77,7 +100,7 @@ const decode = (s) => {
 };
 
 /** The fragment (without '#') for a route, or '' when there is nothing to share. */
-export function buildHash({ points, title, units, layer, overlays }) {
+export function buildHash({ points, title, units, mode, engine, layer, overlays }) {
   if (!points.length && !title) return '';
   const parts = [];
   if (points.length) parts.push('r=' + encodePoints(points));
@@ -86,8 +109,12 @@ export function buildHash({ points, title, units, layer, overlays }) {
   if (last >= 0) {
     parts.push('n=' + points.slice(0, last + 1).map((p) => encodeURIComponent(p.name || '')).join(','));
   }
+  // A point's `follow` describes the segment that arrives at it, so the first point has none.
+  const follow = points.slice(1).map((p) => Boolean(p.follow));
+  if (follow.some(Boolean)) parts.push('f=' + packBits(follow), 'e=' + (engine || 'osrm'));
   if (title) parts.push('t=' + encodeURIComponent(title));
   parts.push('u=' + (units === 'imperial' ? 'mi' : 'km'));
+  if (mode) parts.push('m=' + mode);
   if (layer) parts.push('l=' + layer);
   if (overlays?.length) parts.push('o=' + overlays.join(','));
   return parts.join('&');
@@ -95,7 +122,8 @@ export function buildHash({ points, title, units, layer, overlays }) {
 
 /**
  * Parses a fragment. Returns null when it holds no MapTracer route, otherwise
- * { points, names, title, units, layer, overlays }. Throws on a damaged route.
+ * { points, names, follow, engine, title, units, mode, layer, overlays }, where follow[i] is
+ * whether the segment into point i + 1 follows OSM ways. Throws on a damaged route.
  */
 export function parseHash(hash) {
   const raw = {};
@@ -105,11 +133,15 @@ export function parseHash(hash) {
     raw[eq < 0 ? part : part.slice(0, eq)] = eq < 0 ? '' : part.slice(eq + 1);
   }
   if (raw.r == null && raw.t == null) return null;
+  const points = raw.r ? decodePoints(raw.r) : [];
   return {
-    points: raw.r ? decodePoints(raw.r) : [],
+    points,
     names: raw.n ? raw.n.split(',').map(decode) : [],
+    follow: unpackBits(raw.f || '', points.length - 1),
+    engine: raw.e || null,
     title: raw.t ? decode(raw.t) : '',
     units: raw.u === 'mi' ? 'imperial' : raw.u === 'km' ? 'metric' : null,
+    mode: raw.m || null,
     layer: raw.l || null,
     overlays: raw.o ? raw.o.split(',').filter(Boolean) : [],
   };

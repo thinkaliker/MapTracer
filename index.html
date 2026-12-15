@@ -10,7 +10,11 @@
     />
     <meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121519" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="MapTracer" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="css/style.css" />
     <script src="vendor/leaflet/leaflet.js"></script>
@@ -30,6 +34,8 @@
           </svg>
           <span class="brand-name">MapTracer</span>
           <span class="spacer"></span>
+          <button class="icon-btn" id="install-btn" type="button" data-icon="install" title="Install MapTracer as an app" aria-label="Install MapTracer as an app" hidden></button>
+          <button class="icon-btn" id="settings-btn" type="button" data-icon="settings" title="Settings and API keys" aria-label="Settings and API keys"></button>
           <button class="icon-btn" id="help-btn" type="button" data-icon="help" title="How to use MapTracer" aria-label="How to use MapTracer"></button>
           <button class="icon-btn mobile-only" id="sidebar-close" type="button" data-icon="x" aria-label="Close panel"></button>
         </header>
@@ -41,6 +47,25 @@
             <div class="stat"><dt>Ascent</dt><dd id="stat-up">—</dd></div>
             <div class="stat"><dt>Descent</dt><dd id="stat-down">—</dd></div>
           </dl>
+          <div class="travel">
+            <div class="segmented with-icons" role="group" aria-label="Mode of transport">
+              <button type="button" data-mode="walk" data-icon="walk" title="Walking: sidewalks and footpaths; time by Tobler's hiking function, about 5 km/h (3 mph) on the flat">Walk</button>
+              <button type="button" data-mode="bike" data-icon="bike" title="Cycling: cycleways and quiet roads; time for a steady 110 W rider, about 22 km/h (14 mph) on the flat">Bike</button>
+              <button type="button" data-mode="car" data-icon="car" title="Driving: roads, respecting one-way streets; time at 60 km/h (37 mph) on straight segments">Car</button>
+            </div>
+            <div class="eta"><span>Moving time</span><strong id="stat-time">—</strong></div>
+          </div>
+          <div class="paths">
+            <label class="switch" title="Make segments follow OSM ways for the chosen mode. Each segment can also be switched in the list.">
+              <input type="checkbox" id="follow-toggle" />
+              <span class="switch-track" aria-hidden="true"></span>
+              Follow paths
+            </label>
+            <div class="segmented" id="engine-switch" role="group" aria-label="Router">
+              <button type="button" data-engine="osrm" title="FOSSGIS's free public OSRM server (the one behind openstreetmap.org's directions)">OSRM</button>
+              <button type="button" data-engine="local" title="Routed in this page from OpenStreetMap data downloaded via Overpass. Best for short segments.">In-browser</button>
+            </div>
+          </div>
         </section>
 
         <div class="toolbar" role="toolbar" aria-label="Route tools">
@@ -151,9 +176,24 @@
           <li><strong>Drag a waypoint</strong> to move it. <strong>Right-click</strong> it, or use × in the list, to delete it.</li>
           <li><strong>Click or drag the small dot</strong> halfway along a segment to insert a waypoint there.</li>
           <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
+          <li><strong>Follow paths</strong> makes segments follow OpenStreetMap ways for the chosen mode instead of running straight. The small segment button under each waypoint (straight line or winding path) switches just that segment, for example to cut across a field.</li>
           <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
           <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd> undoes, <kbd>Shift</kbd> + <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd> redoes, <kbd>Delete</kbd> removes the selected waypoint.</li>
         </ul>
+        <h3>Walk, bike or car</h3>
+        <p>
+          The mode decides which ways a followed segment may use and how long the route takes. Walking prefers sidewalks and footpaths and
+          is timed with Tobler's hiking function (about 5 km/h on the flat, slower uphill). Cycling prefers cycleways and quiet roads and is
+          timed for a steady 110 W rider (about 22 km/h on the flat, at most 40 km/h downhill). Driving uses roads in their legal
+          direction and is timed at typical road speeds, or 60 km/h on straight segments. Times are moving time, without stops.
+        </p>
+        <h3>Two ways to follow paths</h3>
+        <p>
+          <strong>OSRM</strong> asks FOSSGIS's free public routing server, one request a second at most, as its policy asks.
+          <strong>In-browser</strong> downloads the OpenStreetMap ways around each segment from an Overpass server and finds the path in
+          this page, so no routing server is involved. It suits segments of a few kilometres; downloaded areas are kept for a week. Public
+          Overpass servers are often busy, so if you have a NextGIS or FairwayMapper key, paste it in Settings.
+        </p>
         <h3>Sharing</h3>
         <p>
           The page address always contains the whole route: waypoints, names, title, units and map layer. Bookmark it or send it to someone and
@@ -165,9 +205,56 @@
           Maps © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, with styles
           from OpenTopoMap, CyclOSM and HOT, imagery from Esri and trail overlays from Waymarked Trails. Elevation comes from the
           <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> dataset (SRTM, USGS 3DEP, GMTED
-          and others), so it is approximate, typically to within a few metres. Distances are great-circle distances between waypoints. Place search
-          uses <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>.
+          and others), so it is approximate, typically to within a few metres. Distances are measured along the route. Place search
+          uses <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>. Routing by
+          <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a>; in-browser routing uses
+          Overpass servers from <a href="https://overpass.private.coffee/" target="_blank" rel="noopener">Private.coffee</a>
+          (<a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">privacy policy</a>),
+          <a href="https://ovp.dresel.systems/" target="_blank" rel="noopener">dresel.systems</a> and overpass-api.de.
         </p>
+        <h3>Install</h3>
+        <p>
+          MapTracer works as an app: use the install button at the top of the panel (or your browser's Install / Add to Home Screen). It
+          opens offline, though map tiles, elevation and routing still need a connection. Opened from the home screen, it brings back the
+          route you had open last.
+        </p>
+      </div>
+    </dialog>
+
+    <dialog class="dialog" id="settings-dialog" aria-labelledby="settings-heading">
+      <div class="dialog-head">
+        <h2 id="settings-heading">Settings</h2>
+        <button class="icon-btn" type="button" data-close data-icon="x" aria-label="Close"></button>
+      </div>
+      <div class="help settings">
+        <h3>Overpass keys for in-browser routing</h3>
+        <p>
+          In-browser routing downloads OpenStreetMap data from Overpass servers, trying them in order: Private.coffee, dresel.systems (North
+          America and Europe), then the keyed servers below if you've added a key, then overpass-api.de (at most 50 downloads a day). The free
+          public ones are often busy. A key is saved only in this browser, is never part of a shared link, and is sent only to its own server.
+        </p>
+        <label class="key-field">
+          <span><a href="https://docs.nextgis.com/docs_ngcom/source/services.html#overpass" target="_blank" rel="noopener">NextGIS</a> key</span>
+          <span class="key-row">
+            <input id="key-nextgis" type="text" autocomplete="off" spellcheck="false" placeholder="Paste key or interpreter URL" />
+            <button class="btn" id="test-nextgis" type="button">Test</button>
+          </span>
+          <span class="key-status" id="key-nextgis-status" role="status"></span>
+        </label>
+        <label class="key-field">
+          <span><a href="https://www.fairwaymapper.com/api-access" target="_blank" rel="noopener">FairwayMapper</a> key</span>
+          <span class="key-row">
+            <input id="key-fairwaymapper" type="text" autocomplete="off" spellcheck="false" placeholder="Paste key or interpreter URL" />
+            <button class="btn" id="test-fairwaymapper" type="button">Test</button>
+          </span>
+          <span class="key-status" id="key-fairwaymapper-status" role="status"></span>
+          <small class="hint" id="quota-fairwaymapper"></small>
+        </label>
+        <p class="hint">
+          Its free tier allows 2,000 queries a month, so MapTracer stops using it at 1,800. Each downloaded area (about 2 km across) is one
+          query, and is kept for a week.
+        </p>
+        <p><button class="text-btn" id="clear-osm-cache" type="button">Clear downloaded map data</button></p>
       </div>
     </dialog>
 

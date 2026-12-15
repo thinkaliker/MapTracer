@@ -2,7 +2,8 @@
 // stats and elevation profile. Everything is drawn on a canvas in the browser.
 
 import { LAYERS, OVERLAYS, tileUrl } from './layers.js';
-import { clamp, cumulative, distanceParts, UNITS, numberFormat } from './geo.js';
+import { clamp, distanceParts, UNITS, numberFormat } from './geo.js';
+import { durationParts } from './pace.js';
 import { FONT, drawProfile } from './profile.js';
 
 export const EXPORT_SIZES = {
@@ -100,14 +101,19 @@ function loadTiles(def, view, W, H) {
   return Promise.all(jobs);
 }
 
-function drawRoute(ctx, points, view, s, numbers) {
+// `line` is the full route (including any path it follows); `points` are the waypoints.
+function drawRoute(ctx, line, points, view, s, numbers) {
   const px = points.map((p) => toCanvas(view, p));
   const lw = Math.max(4, Math.round(6 * s));
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  if (px.length > 1) {
+  if (line.length > 1) {
     const path = new Path2D();
-    px.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+    line.forEach((p, i) => {
+      const [x, y] = toCanvas(view, p);
+      if (i) path.lineTo(x, y);
+      else path.moveTo(x, y);
+    });
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.lineWidth = lw + 6 * s;
     ctx.stroke(path);
@@ -173,7 +179,7 @@ function drawCredits(ctx, credits, W, mapH, s) {
 }
 
 function drawStats(ctx, box, s, info) {
-  const { title, count, stats } = info;
+  const { title, count, activity, stats } = info;
   let y = box.y;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
@@ -183,7 +189,7 @@ function drawStats(ctx, box, s, info) {
   y += 46 * s;
   ctx.fillStyle = C.muted;
   ctx.font = `${15 * s}px ${FONT}`;
-  ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · drawn with MapTracer`, box.x, y);
+  ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · ${activity} · drawn with MapTracer`, box.x, y);
   y += 38 * s;
 
   const colW = box.w / stats.length;
@@ -217,10 +223,12 @@ function drawStats(ctx, box, s, info) {
 const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
 
 /**
- * Draws the export into `canvas`. `elevation` is the computed profile, or null.
- * options: { size, stats, profile, numbers, soften }
+ * Draws the export into `canvas`. `line` is the full route and `points` its waypoints;
+ * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
+ * `credits` lists any routing services used. options: { size, stats, profile, numbers, soften }
  */
-export async function renderRouteImage(canvas, { points, title, units, layer, overlays, elevation, options }) {
+export async function renderRouteImage(canvas, opts) {
+  const { line, points, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], options } = opts;
   const { w: W, h: H } = EXPORT_SIZES[options.size] || EXPORT_SIZES.landscape;
   canvas.width = W;
   canvas.height = H;
@@ -254,7 +262,7 @@ export async function renderRouteImage(canvas, { points, title, units, layer, ov
   // Map.
   ctx.fillStyle = C.mapBg;
   ctx.fillRect(0, 0, W, mapH);
-  const view = fitView(points, W, mapH, Math.round(Math.min(W, mapH) * 0.09 + 24 * s));
+  const view = fitView(line, W, mapH, Math.round(Math.min(W, mapH) * 0.09 + 24 * s));
   const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
   const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
   ctx.save();
@@ -267,9 +275,9 @@ export async function renderRouteImage(canvas, { points, title, units, layer, ov
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.fillRect(0, 0, W, mapH);
   }
-  drawRoute(ctx, points, view, s, options.numbers);
+  drawRoute(ctx, line, points, view, s, options.numbers);
   ctx.restore();
-  drawCredits(ctx, [...new Set(defs.map((d) => d.credit))].join(' · '), W, mapH, s);
+  drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s);
 
   if (!bandH) return canvas;
 
@@ -280,16 +288,16 @@ export async function renderRouteImage(canvas, { points, title, units, layer, ov
   ctx.fillRect(0, mapH, W, Math.max(1, s));
 
   if (statsBox) {
-    const cum = cumulative(points);
-    const dist = distanceParts(cum[cum.length - 1] || 0, units);
-    const stats = [{ label: 'Distance', ...dist }];
+    const stats = [
+      { label: 'Distance', ...distanceParts(distance, units) },
+      { label: 'Moving time', ...durationParts(seconds) },
+    ];
     if (elevation?.max != null) {
       const u = UNITS[units];
       const elev = (m) => ({ value: numberFormat(0).format(m * u.elevPerM), unit: u.elev });
       stats.push({ label: 'Ascent', ...elev(elevation.up) }, { label: 'Descent', ...elev(elevation.down) });
-      stats.push({ label: 'High point', ...elev(elevation.max) });
     }
-    drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, stats });
+    drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, activity, stats });
   }
   if (profileBox) {
     const y = profileBox.below ? mapH + pad + STATS_H * s + 0.6 * pad : mapH + pad - 4 * s;
@@ -299,7 +307,7 @@ export async function renderRouteImage(canvas, { points, title, units, layer, ov
       w: profileBox.w,
       h: profileBox.h,
       samples: elevation.samples,
-      marks: elevation.cum,
+      marks: elevation.marks,
       units,
       colors: PROFILE_COLORS,
       scale: 1.3 * s,

@@ -109,6 +109,8 @@ button:disabled {
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
+  /* Clear the notch and home indicator when installed full-screen on a phone. */
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 .sidebar {
@@ -310,6 +312,122 @@ button:disabled {
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0;
+}
+
+.travel,
+.paths {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.paths {
+  margin-top: 10px;
+}
+
+.segmented.with-icons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px 0 8px;
+}
+
+.segmented.with-icons .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.eta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.eta span {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.eta strong {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.eta strong small {
+  margin-left: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switch-track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--line-2);
+  transition: background 0.15s ease;
+}
+
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--button);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(14px);
+}
+
+/* Some segments follow paths and some don't. */
+.switch input:indeterminate + .switch-track {
+  background: color-mix(in srgb, var(--button) 55%, var(--line-2));
+}
+
+.switch input:indeterminate + .switch-track::after {
+  transform: translateX(7px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#engine-switch.is-off {
+  opacity: 0.55;
 }
 
 .toolbar {
@@ -536,6 +654,53 @@ button:disabled {
 
 .wp-meta span:empty {
   display: none;
+}
+
+/* The segment arriving at this waypoint: straight, or following paths. Click to switch. */
+.wp-leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: -1px -4px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.wp-leg .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.wp-leg:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+
+.wp-leg.is-path .icon {
+  color: var(--accent);
+}
+
+.wp-leg.is-pending .icon {
+  color: var(--accent);
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+
+.wp-leg.is-error {
+  color: #c2410c;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
 }
 
 .wp-elev::before {
@@ -1163,6 +1328,63 @@ button:disabled {
 
 .help a {
   color: var(--accent);
+}
+
+.settings p {
+  margin-bottom: 14px;
+}
+
+.key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.key-row {
+  display: flex;
+  gap: 8px;
+}
+
+.key-row input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel);
+  font: 13px var(--mono);
+}
+
+.key-row input:focus {
+  border-color: var(--focus);
+  outline: none;
+}
+
+.key-status {
+  min-height: 1em;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.key-status:empty {
+  display: none;
+}
+
+.key-status.good {
+  color: var(--start);
+}
+
+.key-status.bad {
+  color: #c2410c;
+}
+
+.key-field .hint {
+  font-weight: 400;
 }
 
 kbd {

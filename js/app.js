@@ -1,6 +1,6 @@
-// MapTracer: draw a route waypoint by waypoint on OpenStreetMap layers. Waypoints are joined by
-// straight lines (no routing engine), and the route lives in the URL fragment, so the page needs
-// no server, account or API key.
+// MapTracer: draw a route waypoint by waypoint on OpenStreetMap layers. Each segment is either a
+// straight line or follows OSM ways (via public OSRM, or routed in the page from Overpass data),
+// and the route lives in the URL fragment, so the page needs no server or account of its own.
 
 import {
   UNITS,
@@ -12,7 +12,6 @@ import {
   formatElevation,
   gradeAt,
   haversine,
-  interpolate,
   numberFormat,
   pointAtDistance,
 } from './geo.js';
@@ -23,6 +22,18 @@ import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
 import { EXPORT_SIZES, renderRouteImage } from './export.js';
 import { routeToGpx } from './gpx.js';
 import { ICONS } from './icons.js';
+import { DEFAULT_MODE, MODES, durationParts, formatDuration, timeAt, timeline } from './pace.js';
+import {
+  DEFAULT_ENGINE,
+  ENGINES,
+  RoutingError,
+  keyLooksValid,
+  quotaStatus,
+  routeLocal,
+  routeOsrm,
+  setOverpassKeys,
+  testOverpassServer,
+} from './routing.js';
 
 const L = window.L;
 const $ = (sel) => document.querySelector(sel);
@@ -58,8 +69,11 @@ function localeUnits() {
 
 const savedOverlays = prefs.get('overlays');
 const state = {
-  points: [], // { id, lat, lng, name }
+  points: [], // { id, lat, lng, name, follow }: follow is whether the segment arriving here follows OSM ways
   title: '',
+  mode: MODES[prefs.get('mode')] ? prefs.get('mode') : DEFAULT_MODE,
+  engine: ENGINES[prefs.get('engine')] ? prefs.get('engine') : DEFAULT_ENGINE,
+  follow: prefs.get('follow') === true, // how new segments are drawn
   units: UNITS[prefs.get('units')] ? prefs.get('units') : localeUnits(),
   layer: LAYERS[prefs.get('layer')] ? prefs.get('layer') : DEFAULT_LAYER,
   overlays: Array.isArray(savedOverlays) ? savedOverlays.filter((k) => OVERLAYS[k]) : [],
@@ -67,7 +81,7 @@ const state = {
   drawing: true,
 };
 let nextId = 1;
-const makePoint = (lat, lng, name = '') => ({ id: nextId++, lat, lng, name });
+const makePoint = (lat, lng, name = '', follow = state.follow) => ({ id: nextId++, lat, lng, name, follow });
 const indexOfId = (id) => state.points.findIndex((p) => p.id === id);
 const kindOf = (i, n) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'mid');
 
@@ -261,7 +275,7 @@ hitLine.on('mousemove', (e) => {
 hitLine.on('mouseout', clearHover);
 
 function fitRoute(animate = true) {
-  const pts = state.points;
+  const pts = geom.line.length ? geom.line : state.points;
   if (!pts.length) return;
   if (pts.length === 1) map.setView([pts[0].lat, pts[0].lng], Math.max(map.getZoom(), 14), { animate });
   else map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng])), { padding: [48, 48], maxZoom: 17, animate });
@@ -269,8 +283,8 @@ function fitRoute(animate = true) {
 
 // Distance along the route of the point on it nearest to `latlng` (measured on screen).
 function distanceAlongRoute(latlng) {
-  const pts = state.points;
-  const cum = cumulative(pts);
+  const pts = geom.line;
+  const cum = geom.cum;
   const P = map.latLngToLayerPoint(latlng);
   let best = Infinity;
   let bestD = 0;
@@ -290,9 +304,146 @@ function distanceAlongRoute(latlng) {
   return bestD;
 }
 
+/* ---------- segments: straight lines, or paths along OSM ways ---------- */
+
+// Routed paths by segment: key -> { status: 'pending' | 'ok' | 'error', path, error }.
+const routes = new Map();
+const legKey = (a, b) =>
+  `${state.engine}|${state.mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+
+/** How segment i (point i - 1 to point i) is drawn: kind 'line', 'path', 'pending' or 'error'. */
+function legOf(i) {
+  const b = state.points[i];
+  if (!b.follow) return { kind: 'line' };
+  const r = routes.get(legKey(state.points[i - 1], b));
+  if (r?.status === 'ok') return { kind: 'path', path: r.path, seconds: r.seconds };
+  return { kind: r?.status === 'error' ? 'error' : 'pending', error: r?.error };
+}
+
+function routingBusy() {
+  for (let i = 1; i < state.points.length; i++) if (legOf(i).kind === 'pending') return true;
+  return false;
+}
+
+// The whole route as one line (waypoints plus any paths between them), where each waypoint
+// falls in it, and distances along it. Pending or failed segments are straight for now.
+let geom = { line: [], wpIndex: [], cum: [], wpCum: [], total: 0, key: '' };
+function updateGeometry() {
+  const line = [];
+  const wpIndex = [];
+  const add = (p) => {
+    const last = line[line.length - 1];
+    if (!last || last.lat !== p.lat || last.lng !== p.lng) line.push({ lat: p.lat, lng: p.lng });
+  };
+  state.points.forEach((p, i) => {
+    if (i > 0) {
+      const leg = legOf(i);
+      if (leg.kind === 'path') leg.path.forEach(add);
+    }
+    add(p);
+    wpIndex.push(line.length - 1);
+  });
+  const cum = cumulative(line);
+  geom = {
+    line,
+    wpIndex,
+    cum,
+    wpCum: wpIndex.map((k) => cum[k]),
+    total: cum.length ? cum[cum.length - 1] : 0,
+    key: line.length ? encodePoints(line) : '',
+  };
+}
+
+/** Starts routing every segment that should follow OSM ways and hasn't been routed yet. */
+function scheduleRouting() {
+  const pts = state.points;
+  const runs = []; // consecutive segments, so OSRM can route them in one request
+  for (let i = 1; i < pts.length; i++) {
+    if (!pts[i].follow) continue;
+    const key = legKey(pts[i - 1], pts[i]);
+    if (routes.has(key)) continue;
+    routes.set(key, { status: 'pending' });
+    const at = ({ lat, lng }) => ({ lat, lng });
+    const run = runs[runs.length - 1];
+    if (run && run.end === i - 1) {
+      run.points.push(at(pts[i]));
+      run.keys.push(key);
+      run.end = i;
+    } else runs.push({ points: [at(pts[i - 1]), at(pts[i])], keys: [key], end: i });
+  }
+  const { engine, mode } = state;
+  const settle = (key, result) =>
+    routes.set(key, result.path ? { status: 'ok', path: result.path, seconds: result.seconds } : { status: 'error', error: result.error });
+  const failure = (err) => {
+    if (!(err instanceof RoutingError)) console.error(err);
+    return { error: err instanceof RoutingError ? err.message : 'Routing failed unexpectedly.' };
+  };
+  for (const run of runs) {
+    if (engine === 'osrm') {
+      routeOsrm(run.points, mode)
+        .catch((err) => run.keys.map(() => failure(err)))
+        .then((results) => {
+          results.forEach((r, k) => settle(run.keys[k], r));
+          routed(results);
+        });
+    } else {
+      run.keys.forEach((key, k) => {
+        routeLocal(run.points[k], run.points[k + 1], mode)
+          .catch(failure)
+          .then((r) => {
+            settle(key, r);
+            routed([r]);
+          });
+      });
+    }
+  }
+  while (routes.size > 600) {
+    const old = [...routes.keys()].find((k) => routes.get(k).status !== 'pending');
+    if (!old) break;
+    routes.delete(old);
+  }
+}
+
+let routedFrame = 0;
+function routed(results) {
+  const failed = results.find((r) => r.error);
+  if (failed) toast(failed.error, { label: 'Retry', run: retryRouting });
+  cancelAnimationFrame(routedFrame);
+  routedFrame = requestAnimationFrame(renderRouted);
+}
+
+function retryRouting() {
+  for (const [key, r] of routes) if (r.status === 'error') routes.delete(key);
+  scheduleRouting();
+  renderRouted();
+}
+
+async function waitForRouting(timeoutMs = 90000) {
+  const end = Date.now() + timeoutMs;
+  while (routingBusy() && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+}
+
+const ROUTING_CREDIT = {
+  osrm: 'Routing: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>',
+  local: 'Paths: OSM data via Overpass · <a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">Private.coffee privacy</a>',
+};
+let shownCredit = null;
+const followsAny = () => state.points.some((p, i) => i > 0 && p.follow);
+
+// The routing service's credit (and OSRM's "fix the map" link) shows while any segment uses it.
+function syncRoutingCredit() {
+  const want = followsAny() ? ROUTING_CREDIT[state.engine] : null;
+  if (want === shownCredit) return;
+  if (shownCredit) map.attributionControl.removeAttribution(shownCredit);
+  if (want) map.attributionControl.addAttribution(want);
+  shownCredit = want;
+}
+
 /* ---------- rendering ---------- */
 
 function render() {
+  scheduleRouting();
+  updateGeometry();
   renderRoute();
   renderMarkers();
   renderMidpoints();
@@ -302,20 +453,50 @@ function render() {
   renderProfile();
   writeHash();
   updateButtons();
+  syncRouteControls();
 }
 
 // The cheap subset, run on every pointer move while a waypoint is dragged.
 function renderLive() {
+  updateGeometry();
   renderRoute();
   renderStats();
   renderListMetrics();
 }
 
+// After a segment is routed: everything except rebuilding the markers and the list, which
+// would interrupt a drag or someone typing a name.
+function renderRouted() {
+  if (dragging) return; // the drag's end redraws everything
+  updateGeometry();
+  renderRoute();
+  renderMidpoints();
+  renderListMetrics();
+  scheduleElevation();
+  renderStats();
+  renderProfile();
+}
+
+const legLayer = L.layerGroup().addTo(map); // dashes over segments still routing, or that failed
+
 function renderRoute() {
-  const ll = state.points.map((p) => [p.lat, p.lng]);
+  const ll = geom.line.map((p) => [p.lat, p.lng]);
   casing.setLatLngs(ll);
   routeLine.setLatLngs(ll);
   hitLine.setLatLngs(ll);
+  legLayer.clearLayers();
+  for (let i = 1; i < state.points.length; i++) {
+    const { kind } = legOf(i);
+    if (kind !== 'pending' && kind !== 'error') continue;
+    const a = state.points[i - 1];
+    const b = state.points[i];
+    const style =
+      kind === 'pending'
+        ? { color: '#fff', weight: 3, dashArray: '2 9', interactive: false }
+        : { color: '#f08c00', weight: 4, dashArray: '8 8', interactive: false };
+    L.polyline([[a.lat, a.lng], [b.lat, b.lng]], style).addTo(legLayer);
+  }
+  syncRoutingCredit();
 }
 
 function markerIcon(i, n, selected) {
@@ -377,11 +558,13 @@ function renderMidpoints() {
   midLayer.clearLayers();
   if (dragging) return;
   const pts = state.points;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = map.latLngToLayerPoint([pts[i].lat, pts[i].lng]);
-    const b = map.latLngToLayerPoint([pts[i + 1].lat, pts[i + 1].lng]);
-    if (a.distanceTo(b) < 56) continue; // too short on screen to fit a handle
-    const mid = interpolate(pts[i], pts[i + 1], 0.5);
+  for (let i = 1; i < pts.length; i++) {
+    const length = geom.wpCum[i] - geom.wpCum[i - 1];
+    const lat = (pts[i - 1].lat + pts[i].lat) / 2;
+    const metresPerPixel = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 2 ** (map.getZoom() + 8);
+    if (length / metresPerPixel < 56) continue; // too short on screen to fit a handle
+    const mid = pointAtDistance(geom.line, geom.cum, geom.wpCum[i - 1] + length / 2);
+    const follow = pts[i].follow; // both halves of a split segment keep its kind
     const handle = L.marker([mid.lat, mid.lng], {
       icon: midIcon,
       draggable: true,
@@ -391,14 +574,14 @@ function renderMidpoints() {
     });
     let inserted = null;
     handle.on('click', () => {
-      state.points.splice(i + 1, 0, makePoint(mid.lat, mid.lng));
+      state.points.splice(i, 0, makePoint(mid.lat, mid.lng, '', follow));
       commit();
     });
     handle.on('dragstart', () => {
       dragging = true;
       clearHover();
-      inserted = makePoint(mid.lat, mid.lng);
-      state.points.splice(i + 1, 0, inserted);
+      inserted = makePoint(mid.lat, mid.lng, '', follow);
+      state.points.splice(i, 0, inserted);
       state.selectedId = inserted.id;
       for (const other of midLayer.getLayers()) if (other !== handle) midLayer.removeLayer(other);
       handle.getElement()?.classList.add('is-dragging');
@@ -443,6 +626,17 @@ function removePoint(id) {
   commit();
 }
 
+// Switches the segment arriving at a waypoint between a straight line and following paths.
+function toggleLeg(id) {
+  const i = indexOfId(id);
+  if (i < 1) return;
+  const p = state.points[i];
+  p.follow = !p.follow;
+  const key = legKey(state.points[i - 1], p);
+  if (routes.get(key)?.status === 'error') routes.delete(key); // try again
+  commit();
+}
+
 function movePoint(from, to) {
   const [p] = state.points.splice(from, 1);
   state.points.splice(to, 0, p);
@@ -462,10 +656,28 @@ function setStat(sel, value, unit = '') {
   }
 }
 
+// Moving time along the route as [{d, t}]. Walking and cycling come from the elevation profile;
+// driving takes each road-following segment's time from its router (which knows road speeds)
+// and times straight segments at a flat average.
+function currentTimeline() {
+  if (state.mode !== 'car') return timeline(state.mode, elevReady() ? elev.samples : null, geom.total);
+  const out = [{ d: 0, t: 0 }];
+  for (let i = 1; i < state.points.length; i++) {
+    const length = geom.wpCum[i] - geom.wpCum[i - 1];
+    const leg = legOf(i);
+    const seconds = leg.kind === 'path' && leg.seconds != null ? leg.seconds : timeline('car', null, length)[1].t;
+    out.push({ d: geom.wpCum[i], t: out[out.length - 1].t + seconds });
+  }
+  return out;
+}
+
+function movingTime() {
+  const line = currentTimeline();
+  return line[line.length - 1].t;
+}
+
 function renderStats() {
-  const cum = cumulative(state.points);
-  const total = cum.length ? cum[cum.length - 1] : 0;
-  const dist = distanceParts(total, state.units);
+  const dist = distanceParts(geom.total, state.units);
   setStat('#stat-dist', dist.value, dist.unit);
   const u = UNITS[state.units];
   const n = state.points.length;
@@ -475,6 +687,14 @@ function renderStats() {
   ]) {
     if (n >= 2 && elevReady()) setStat(sel, numberFormat(0).format(elev[key] * u.elevPerM), u.elev);
     else setStat(sel, n >= 2 && elev.status === 'loading' ? '…' : '—');
+  }
+  // Walking and cycling times depend on the climbs, so wait for elevation; driving doesn't.
+  const waiting = routingBusy() || (state.mode !== 'car' && elev.status === 'loading');
+  if (n < 2) setStat('#stat-time', '—');
+  else if (waiting) setStat('#stat-time', '…');
+  else {
+    const t = durationParts(movingTime());
+    setStat('#stat-time', t.value, t.unit);
   }
   $('#route-btn-label').textContent = n ? `${dist.value} ${dist.unit}` : 'Route';
 }
@@ -496,7 +716,7 @@ function renderList() {
         <span class="wp-badge wp-${kindOf(i, n)}" aria-hidden="true">${i + 1}</span>
         <div class="wp-body">
           <input class="wp-name" type="text" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Name of waypoint ${i + 1}">
-          <div class="wp-meta"><span class="wp-cum" title="Distance from start"></span><span class="wp-leg" title="From the previous waypoint"></span><span class="wp-elev" title="Elevation"></span></div>
+          <div class="wp-meta"><span class="wp-cum" title="Distance from start"></span><button type="button" class="wp-leg"></button><span class="wp-elev" title="Elevation"></span></div>
         </div>
         <button type="button" class="icon-btn wp-del" title="Delete waypoint" aria-label="Delete waypoint ${i + 1}">${ICONS.x}</button>`;
       const input = li.querySelector('.wp-name');
@@ -510,15 +730,31 @@ function renderList() {
   renderListMetrics();
 }
 
+const LEG_TITLE = {
+  line: () => 'Straight line from the previous waypoint. Click to follow paths instead.',
+  path: () => `Follows ${MODES[state.mode].activity.toLowerCase()} paths (${ENGINES[state.engine].label}). Click for a straight line.`,
+  pending: () => 'Finding a path… Click for a straight line instead.',
+  error: (leg) => `Couldn’t follow paths: ${leg.error} Click for a straight line.`,
+};
+
 function renderListMetrics() {
-  const cum = cumulative(state.points);
+  const cum = geom.wpCum;
   const wpElev = elevReady() ? elev.wp : null;
   const items = listEl.children;
   state.points.forEach((p, i) => {
     const li = items[i];
     if (!li) return;
     li.querySelector('.wp-cum').textContent = formatDistance(cum[i], state.units, { auto: false });
-    li.querySelector('.wp-leg').textContent = i ? `+${formatDistance(cum[i] - cum[i - 1], state.units)}` : '';
+    const legEl = li.querySelector('.wp-leg');
+    legEl.hidden = i === 0;
+    if (i > 0) {
+      const leg = legOf(i);
+      legEl.className = `wp-leg is-${leg.kind}`;
+      legEl.innerHTML = `${leg.kind === 'line' ? ICONS.straight : ICONS.path}<span></span>`;
+      legEl.lastChild.textContent = `+${formatDistance(cum[i] - cum[i - 1], state.units)}`;
+      legEl.title = LEG_TITLE[leg.kind](leg);
+      legEl.setAttribute('aria-label', legEl.title);
+    }
     const e = wpElev?.[i];
     li.querySelector('.wp-elev').textContent = e != null ? formatElevation(e, state.units) : '';
     li.querySelector('.wp-meta').dataset.coords = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
@@ -531,6 +767,7 @@ listEl.addEventListener('click', (e) => {
   const li = e.target.closest('.wp');
   if (!li) return;
   if (e.target.closest('.wp-del')) removePoint(idOf(li));
+  else if (e.target.closest('.wp-leg')) toggleLeg(idOf(li));
   else if (!e.target.closest('.wp-grip, .wp-name')) select(idOf(li), { pan: true });
 });
 listEl.addEventListener('focusin', (e) => {
@@ -647,6 +884,7 @@ function writeHash() {
   const h = buildHash(state);
   if (h === lastHash) return;
   lastHash = h;
+  prefs.set('lastRoute', h); // reopened from the home screen, the app has no URL to restore from
   // replaceState, not location.hash: no history entry per edit, and no hashchange event.
   history.replaceState(null, '', `${location.pathname}${location.search}${h ? '#' + h : ''}`);
 }
@@ -666,11 +904,16 @@ function applyHash(hash) {
     toast('The route in this link couldn’t be read.');
   }
   applyingHash = true;
-  state.points = parsed ? parsed.points.map((p, i) => makePoint(p.lat, p.lng, parsed.names[i] || '')) : [];
+  state.points = parsed
+    ? parsed.points.map((p, i) => makePoint(p.lat, p.lng, parsed.names[i] || '', i > 0 && parsed.follow[i - 1]))
+    : [];
   state.title = parsed?.title || '';
   state.selectedId = null;
   if (parsed) {
     if (parsed.units) state.units = parsed.units;
+    if (MODES[parsed.mode]) state.mode = parsed.mode;
+    if (ENGINES[parsed.engine]) state.engine = parsed.engine;
+    if (state.points.length > 1) state.follow = state.points[state.points.length - 1].follow;
     setBaseLayer(LAYERS[parsed.layer] ? parsed.layer : DEFAULT_LAYER);
     setOverlays(parsed.overlays);
   }
@@ -694,11 +937,11 @@ let elev = { key: '', status: 'idle' }; // status: idle | loading | ready | erro
 let elevTimer = 0;
 let elevGen = 0;
 let elevPromise = Promise.resolve();
-const routeKey = () => (state.points.length ? encodePoints(state.points) : '');
-const elevReady = () => elev.status === 'ready' && elev.key === routeKey();
+const elevReady = () => elev.status === 'ready' && elev.key === geom.key;
 
 function scheduleElevation({ force = false, delay = 350 } = {}) {
-  const key = routeKey();
+  // While segments are still being routed the line isn't final, so wait for them.
+  const key = geom.key && routingBusy() ? 'routing' : geom.key;
   if (key === elev.key && !force) return;
   clearTimeout(elevTimer);
   elevTimer = 0;
@@ -709,14 +952,14 @@ function scheduleElevation({ force = false, delay = 350 } = {}) {
   }
   // Keep the previous samples so the chart can show them dimmed until the new ones arrive.
   elev = { ...elev, key, status: 'loading' };
-  elevTimer = setTimeout(runElevation, delay);
+  if (key !== 'routing') elevTimer = setTimeout(runElevation, delay);
 }
 
 function runElevation() {
   elevTimer = 0;
   const gen = elevGen;
   const key = elev.key;
-  elevPromise = computeProfile(state.points)
+  elevPromise = computeProfile(geom.line, geom.wpIndex)
     .then(
       (res) => {
         if (gen === elevGen) elev = { ...res, key, status: 'ready' };
@@ -735,8 +978,11 @@ function runElevation() {
   return elevPromise;
 }
 
-/** Resolves once elevation for the current route has been fetched (or has failed). */
-function ensureElevation() {
+/** Resolves once the route is routed and its elevation fetched (or either has failed). */
+async function ensureElevation() {
+  await waitForRouting();
+  updateGeometry();
+  scheduleElevation();
   if (elevTimer) {
     clearTimeout(elevTimer);
     return runElevation();
@@ -791,7 +1037,7 @@ function renderProfile() {
       w,
       h,
       samples: elev.samples,
-      marks: elev.cum,
+      marks: elev.marks,
       units: state.units,
       colors: themeColors(),
       hoverD: elevReady() ? hoverD : null,
@@ -822,6 +1068,7 @@ function setHover(d) {
     formatDistance(hoverD, state.units, { auto: false }),
     e != null ? formatElevation(e, state.units) : null,
     g != null ? `${g >= 0 ? '+' : '−'}${Math.abs(g * 100).toFixed(1)}%` : null,
+    formatDuration(timeAt(currentTimeline(), hoverD)),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -887,7 +1134,10 @@ $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
 $('#fit').addEventListener('click', () => fitRoute());
 $('#reverse').addEventListener('click', () => {
-  state.points.reverse();
+  // Each point carries the kind of the segment arriving at it, so the kinds shift by one.
+  const old = state.points;
+  const n = old.length;
+  state.points = old.map((_, j) => ({ ...old[n - 1 - j], follow: j > 0 && old[n - j].follow }));
   commit();
 });
 $('#loop').addEventListener('click', () => {
@@ -896,8 +1146,11 @@ $('#loop').addEventListener('click', () => {
   commit();
 });
 $('#outback').addEventListener('click', () => {
-  const back = state.points.slice(0, -1).reverse();
-  state.points.push(...back.map((p) => makePoint(p.lat, p.lng)));
+  // The way back retraces each segment, straight or along paths as it was on the way out.
+  const pts = state.points;
+  const back = [];
+  for (let i = pts.length - 2; i >= 0; i--) back.push(makePoint(pts[i].lat, pts[i].lng, '', pts[i + 1].follow));
+  pts.push(...back);
   commit();
 });
 $('#clear').addEventListener('click', () => {
@@ -931,6 +1184,40 @@ for (const b of document.querySelectorAll('[data-units]')) {
     writeHash();
   });
 }
+
+function syncRouteControls() {
+  for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
+  for (const b of document.querySelectorAll('[data-engine]')) b.setAttribute('aria-pressed', String(b.dataset.engine === state.engine));
+  const legs = state.points.slice(1);
+  const following = legs.filter((p) => p.follow).length;
+  const box = $('#follow-toggle');
+  box.checked = legs.length ? following === legs.length : state.follow;
+  box.indeterminate = following > 0 && following < legs.length;
+  $('#engine-switch').classList.toggle('is-off', !box.checked && !box.indeterminate);
+}
+
+for (const b of document.querySelectorAll('[data-mode]')) {
+  b.addEventListener('click', () => {
+    state.mode = b.dataset.mode;
+    prefs.set('mode', state.mode);
+    render(); // paths depend on the mode, so routed segments are routed again
+  });
+}
+for (const b of document.querySelectorAll('[data-engine]')) {
+  b.addEventListener('click', () => {
+    state.engine = b.dataset.engine;
+    prefs.set('engine', state.engine);
+    render();
+  });
+}
+// The switch sets how new segments are drawn, and applies that to every existing one;
+// each segment can then be changed on its own from the list.
+$('#follow-toggle').addEventListener('change', (e) => {
+  state.follow = e.target.checked;
+  prefs.set('follow', state.follow);
+  for (const p of state.points.slice(1)) p.follow = state.follow;
+  commit();
+});
 
 const titleEl = $('#title');
 titleEl.addEventListener('input', () => {
@@ -1066,10 +1353,14 @@ $('#copy-link').addEventListener('click', async () => {
 $('#export-gpx').addEventListener('click', async () => {
   writeHash();
   await ensureElevation();
+  const ready = elevReady();
   const gpx = routeToGpx({
     title: state.title,
+    line: geom.line,
+    lineElevations: ready ? geom.cum.map((d) => elevationAt(elev.samples, d)) : null,
     points: state.points,
-    elevations: elevReady() ? elev.wp : null,
+    elevations: ready ? elev.wp : null,
+    type: MODES[state.mode].gpx,
     link: location.href,
   });
   download(new Blob([gpx], { type: 'application/gpx+xml' }), `${fileSlug()}.gpx`);
@@ -1101,11 +1392,18 @@ async function renderExport() {
   prefs.set('export', options);
   setExportBusy(true);
   if (options.stats || options.profile) await ensureElevation();
+  else await waitForRouting();
   if (token !== exportToken) return;
+  updateGeometry();
   const canvas = document.createElement('canvas');
   try {
     await renderRouteImage(canvas, {
+      line: geom.line,
       points: state.points,
+      distance: geom.total,
+      seconds: movingTime(),
+      activity: MODES[state.mode].activity,
+      credits: followsAny() ? [ENGINES[state.engine].credit] : [],
       title: state.title,
       units: state.units,
       layer: state.layer,
@@ -1162,6 +1460,81 @@ $('#export-copy').addEventListener('click', async () => {
     toast('Copying images isn’t supported here. Use Download instead.');
   }
 });
+
+/* ---------- settings: your own Overpass keys ---------- */
+
+// Keys are kept only in this browser (never in the shareable link) and sent only to their own
+// server, inside the request URL, as that server expects.
+const KEYED = ['nextgis', 'fairwaymapper'];
+const keyStore = () => ({ nextgis: '', fairwaymapper: '', ...(prefs.get('overpassKeys') || {}) });
+setOverpassKeys(keyStore());
+
+function renderQuota() {
+  const q = quotaStatus('fairwaymapper');
+  $('#quota-fairwaymapper').textContent = `${numberFormat(0).format(q.used)} of ${numberFormat(0).format(q.limit)} used this month in this browser.`;
+}
+
+for (const id of KEYED) {
+  const input = $(`#key-${id}`);
+  const status = $(`#key-${id}-status`);
+  input.value = keyStore()[id];
+  input.addEventListener('input', () => {
+    const ok = keyLooksValid(input.value);
+    status.className = 'key-status' + (ok ? '' : ' bad');
+    status.textContent = ok ? '' : 'Paste just the key, or the full https:// address your account page shows.';
+    if (!ok) return;
+    const stored = { ...keyStore(), [id]: input.value.trim() };
+    prefs.set('overpassKeys', stored);
+    setOverpassKeys(stored);
+  });
+  $(`#test-${id}`).addEventListener('click', async () => {
+    status.className = 'key-status';
+    status.textContent = 'Testing…';
+    const result = await testOverpassServer(id);
+    status.className = 'key-status ' + (result.ok ? 'good' : 'bad');
+    status.textContent = result.ok ? 'Works from this page.' : result.error;
+    renderQuota();
+  });
+}
+
+$('#settings-btn').addEventListener('click', () => {
+  renderQuota();
+  $('#settings-dialog').showModal();
+});
+$('#clear-osm-cache').addEventListener('click', async () => {
+  try {
+    await caches.delete('maptracer-osm-v1');
+    toast('Downloaded map data cleared.');
+  } catch {
+    toast('Nothing to clear.');
+  }
+});
+
+/* ---------- installable app ---------- */
+
+let installPrompt = null;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); // offer it from our own button instead of the browser's banner
+  installPrompt = e;
+  $('#install-btn').hidden = false;
+});
+addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('#install-btn').hidden = true;
+});
+$('#install-btn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('#install-btn').hidden = true;
+});
+
+if ('serviceWorker' in navigator) {
+  const register = () => navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Offline support unavailable:', err));
+  if (document.readyState === 'complete') register();
+  else addEventListener('load', register);
+}
 
 /* ---------- dialogs, drawer, toast, keyboard ---------- */
 
@@ -1228,10 +1601,15 @@ setProfileOpen(prefs.get('profileOpen') !== false);
 syncUnits();
 started = true;
 
-if (initialHash.length > 1 && applyHash(initialHash)) {
+// Opened from the home screen, the installed app starts with a bare URL: bring back the route
+// that was open last instead of an empty map.
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const startHash = initialHash.length > 1 ? initialHash : standalone && prefs.get('lastRoute') ? `#${prefs.get('lastRoute')}` : '';
+
+if (startHash.length > 1 && applyHash(startHash)) {
   fitRoute(false);
 } else {
-  if (initialHash.length <= 1) {
+  if (startHash.length <= 1) {
     resetHistory();
     render();
   }

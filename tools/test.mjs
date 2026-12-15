@@ -1,5 +1,6 @@
 // Unit checks for the pure modules: node tools/test.mjs
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { buildHash, decodePoints, encodePoints, parseHash } from '../js/codec.js';
 import {
   climb,
@@ -12,13 +13,12 @@ import {
   sampleDistances,
 } from '../js/geo.js';
 import { niceStep } from '../js/profile.js';
+import { durationParts, speedFor, timeAt, timeline } from '../js/pace.js';
+import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 
 let passed = 0;
-const test = (name, fn) => {
-  fn();
-  passed++;
-  console.log(`ok - ${name}`);
-};
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
 
 test('polyline codec round-trips at 1e-5 precision', () => {
   const pts = [
@@ -67,12 +67,14 @@ test('hash carries names, title, units, layer and overlays', () => {
   const state = {
     points: [
       { lat: 1, lng: 2, name: 'Trailhead, north' },
-      { lat: 1.1, lng: 2.1, name: '' },
-      { lat: 1.2, lng: 2.2, name: 'Summit & café = 100%' },
-      { lat: 1.3, lng: 2.3, name: '' },
+      { lat: 1.1, lng: 2.1, name: '', follow: true },
+      { lat: 1.2, lng: 2.2, name: 'Summit & café = 100%', follow: false },
+      { lat: 1.3, lng: 2.3, name: '', follow: true },
     ],
     title: 'Sunday loop #3',
     units: 'imperial',
+    mode: 'bike',
+    engine: 'local',
     layer: 'topo',
     overlays: ['hiking'],
   };
@@ -85,6 +87,21 @@ test('hash carries names, title, units, layer and overlays', () => {
   assert.deepEqual(parsed.overlays, ['hiking']);
   assert.deepEqual(parsed.names, ['Trailhead, north', '', 'Summit & café = 100%']);
   assert.equal(parsed.points.length, 4);
+  assert.equal(parsed.mode, 'bike');
+  assert.equal(parsed.engine, 'local');
+  assert.deepEqual(parsed.follow, [true, false, true]);
+});
+
+test('segment flags survive any length, and are omitted when all straight', () => {
+  for (const n of [2, 6, 7, 13, 50]) {
+    const flags = Array.from({ length: n - 1 }, (_, i) => i % 3 === 0 || i === n - 2);
+    const points = Array.from({ length: n }, (_, i) => ({ lat: i / 100, lng: i / 50, name: '', follow: i > 0 && flags[i - 1] }));
+    const parsed = parseHash(buildHash({ points, title: '', units: 'metric', layer: 'osm', overlays: [] }));
+    assert.deepEqual(parsed.follow, flags, `n=${n}`);
+  }
+  const straight = [{ lat: 0, lng: 0 }, { lat: 1, lng: 1, follow: false }];
+  assert.ok(!buildHash({ points: straight, title: '', units: 'metric', overlays: [] }).includes('f='));
+  assert.deepEqual(parseHash('#r=' + encodePoints(straight)).follow, [false]); // older links
 });
 
 test('empty route gives an empty hash; foreign hashes are ignored', () => {
@@ -122,14 +139,13 @@ test('interpolation follows the straight line drawn on a Mercator map', () => {
 });
 
 test('samples are evenly spaced, bounded, and include waypoints', () => {
-  const cum = [0, 1234.5, 5000];
-  const ds = sampleDistances(cum, 800, 10);
+  const ds = sampleDistances(5000, [0, 1234.5, 5000], 800, 10);
   assert.equal(ds[0], 0);
   assert.equal(ds[ds.length - 1], 5000);
   assert.ok(ds.includes(1234.5));
   assert.ok(ds.length <= 802);
-  assert.equal(sampleDistances([0], 800, 10).length, 0);
-  assert.ok(sampleDistances([0, 1e7]).length <= 802);
+  assert.equal(sampleDistances(0, [0], 800, 10).length, 0);
+  assert.ok(sampleDistances(1e7, [0, 1e7]).length <= 802);
 });
 
 test('climb ignores noise below the threshold', () => {
@@ -168,4 +184,86 @@ test('nice tick steps', () => {
   assert.equal(niceStep(1234, 3), 500);
 });
 
+test('moving-time model: sensible speeds by mode and grade', () => {
+  const kmh = (mode, g) => speedFor(mode, g) * 3.6;
+  assert.ok(Math.abs(kmh('walk', 0) - 5.04) < 0.05);
+  assert.ok(kmh('walk', -0.05) > kmh('walk', 0) && kmh('walk', 0.2) < 3);
+  assert.ok(kmh('bike', 0) > 19 && kmh('bike', 0) < 25, `bike flat ${kmh('bike', 0)}`);
+  assert.ok(kmh('bike', 0.08) < 10 && kmh('bike', 0.08) >= 4);
+  assert.equal(Math.round(kmh('bike', -0.2)), 40);
+  assert.equal(Math.round(kmh('car', 0.1)), 60);
+  const flat = timeline('walk', null, 5040);
+  assert.ok(Math.abs(flat[flat.length - 1].t - 3600) < 5); // Tobler: 5.04 km/h on the flat
+  const hill = timeline('walk', [{ d: 0, e: 0 }, { d: 1000, e: 100 }, { d: 2000, e: 100 }], 2000);
+  assert.ok(hill[hill.length - 1].t > timeline('walk', null, 2000)[1].t);
+  assert.ok(Math.abs(timeAt(flat, 2520) - flat[1].t / 2) < 0.01);
+});
+
+test('durations read as minutes, then h:mm', () => {
+  assert.deepEqual(durationParts(0), { value: '0', unit: 'min' });
+  assert.deepEqual(durationParts(20), { value: '1', unit: 'min' });
+  assert.deepEqual(durationParts(42 * 60), { value: '42', unit: 'min' });
+  assert.deepEqual(durationParts(3600 + 5 * 60), { value: '1:05', unit: 'h' });
+  assert.deepEqual(durationParts(50 * 3600), { value: '50:00', unit: 'h' });
+});
+
+test('decodes OSRM / Google encoded polylines', () => {
+  const pts = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 1e5);
+  assert.deepEqual(pts, [
+    { lat: 38.5, lng: -120.2 },
+    { lat: 40.7, lng: -120.95 },
+    { lat: 43.252, lng: -126.453 },
+  ]);
+});
+
+test('every file the service worker pre-caches exists', () => {
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const list = sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].match(/'([^']+)'/g).map((q) => q.slice(1, -1));
+  assert.ok(list.length > 10);
+  for (const path of list) if (path !== './') assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), `missing ${path}`);
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.webmanifest', import.meta.url), 'utf8'));
+  for (const icon of manifest.icons) assert.ok(existsSync(new URL(`../${icon.src}`, import.meta.url)), `missing ${icon.src}`);
+});
+
+// A small made-up street block, served in place of Overpass:
+//   - a one-way primary road along the equator, west to east, no sidewalk tagged
+//   - a footway (sidewalk) parallel to it, 55 m north, joined at both ends
+const D = 0.0005;
+const way = (id, nodes, tags) => ({ type: 'way', id, nodes: nodes.map((n) => n.id), geometry: nodes.map(({ lat, lon }) => ({ lat, lon })), tags });
+const W = { id: 1, lat: 0, lon: 0 };
+const E = { id: 2, lat: 0, lon: 0.01 };
+const NW = { id: 3, lat: D, lon: 0 };
+const NE = { id: 4, lat: D, lon: 0.01 };
+const BLOCK = {
+  elements: [
+    way(10, [W, { id: 5, lat: 0, lon: 0.005 }, E], { highway: 'primary', oneway: 'yes' }),
+    way(11, [NW, { id: 6, lat: D, lon: 0.005 }, NE], { highway: 'footway', footway: 'sidewalk' }),
+    way(12, [W, NW], { highway: 'footway', footway: 'crossing' }),
+    way(13, [E, NE], { highway: 'footway', footway: 'crossing' }),
+  ],
+};
+
+test('in-browser routing: walking takes the sidewalk, driving the road', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify(BLOCK), { status: 200 });
+  const a = { lat: 0, lng: 0.0001 };
+  const b = { lat: 0, lng: 0.0099 };
+  const walk = (await routeLocal(a, b, 'walk')).path;
+  assert.ok(walk.some((p) => p.lat === D), 'walk uses the footway');
+  const car = await routeLocal(a, b, 'car');
+  assert.ok(car.path.every((p) => p.lat === 0), 'car stays on the road');
+  // ~1.09 km of primary road at its 60 km/h typical speed.
+  assert.ok(Math.abs(car.seconds - 65.5) < 2, `car time ${car.seconds}`);
+  // Against the one-way: there is no other road, so no route.
+  await assert.rejects(routeLocal(b, a, 'car'), RoutingError);
+  // Walking ignores one-way restrictions.
+  assert.ok((await routeLocal(b, a, 'walk')).path.length >= 2);
+  // Too far apart for the page to download.
+  await assert.rejects(routeLocal({ lat: 0, lng: 0 }, { lat: 0.5, lng: 0.5 }, 'walk'), /too far apart/);
+});
+
+for (const [name, fn] of tests) {
+  await fn();
+  passed++;
+  console.log(`ok - ${name}`);
+}
 console.log(`\n${passed} passed`);
