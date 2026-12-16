@@ -1430,7 +1430,9 @@ function syncRouteControls() {
   const following = legs.filter((p) => p.follow).length;
   $('#follow-toggle').checked = state.follow;
   // Note the exceptions: segments switched on their own, or straightened as detours.
-  $('#follow-note').textContent = legs.length && following !== (state.follow ? legs.length : 0) ? `· ${following} of ${legs.length}` : '';
+  const note = $('#follow-note');
+  note.textContent = legs.length && following !== (state.follow ? legs.length : 0) ? `${following} of ${legs.length}` : '';
+  if (note.textContent) note.insertAdjacentHTML('beforeend', '<span class="unit"> segments</span>'); // dropped on narrow phones
   $('#engine-switch').classList.toggle('is-off', !state.follow && following === 0);
   syncRunSpeed();
 }

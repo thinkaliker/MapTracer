@@ -269,16 +269,30 @@ body {
 .follow {
   gap: 8px;
   width: auto !important;
+  min-width: 0;
 }
 
 .follow label {
+  display: block;
   font-weight: 500;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
+/* "20 of 24 segments", on its own line so it never pushes the router buttons out of the panel. */
 .follow-note {
-  color: var(--muted-foreground);
+  display: block;
+  font-size: 12px;
   font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.follow-note:empty {
+  display: none;
+}
+
+#engine-switch {
+  flex-shrink: 0;
 }
 
 #engine-switch.is-off {
@@ -1344,8 +1358,8 @@ code {
   }
 }
 
-/* The narrowest phones: the footer's text buttons drop their icons, and the elevation header
-   tightens, to fit. */
+/* The narrowest phones: the footer's text buttons drop their icons, the elevation header
+   tightens, and the segment count drops its "segments", to fit. */
 @media (max-width: 380px) {
   .actions .btn:not([data-size='icon']) .icon {
     display: none;
@@ -1356,7 +1370,8 @@ code {
     padding-right: 10px;
   }
 
-  #display-trigger .label {
+  #display-trigger .label,
+  .follow-note .unit {
     display: none;
   }
 }
