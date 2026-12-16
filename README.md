@@ -4,7 +4,7 @@ Draw your own route on OpenStreetMap, one waypoint at a time. Waypoints are join
 you click them, either with straight lines, so you can measure exactly the line you have in mind,
 or along OSM ways for walking, running, cycling or driving. You choose per route, and per segment.
 
-**https://thinkaliker.github.io/MapTracer/**
+**https://maptracer.app**
 
 - **Draw**: click the map to add waypoints, drag them to move, and click or drag the dot halfway
   along a segment to insert one. Right-click a waypoint to delete it.
@@ -116,7 +116,10 @@ Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus 
 and dropdown menu scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
 (its ES module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
 styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
-GitHub Pages serves the `main` branch root.
+GitHub Pages serves the `main` branch root at maptracer.app: the `CNAME` file sets the domain,
+and its DNS (at Cloudflare, "DNS only") points the apex at GitHub Pages' A and AAAA addresses, with
+`www` a CNAME to `thinkaliker.github.io`. Old `thinkaliker.github.io/MapTracer/` links redirect
+there, route and all, since the route is in the fragment.
 The service worker (`sw.js`) is network-first, so deploys need no version bump; if you add a file
 the app needs offline, add it to its `SHELL` list (the tests check every entry exists).
 

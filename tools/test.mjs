@@ -477,7 +477,7 @@ test('direction arrows: in each half of each leg, clear of markers, pointing alo
 });
 
 test('QR codes: H with a logo for short links, Q for long, none past the limit', () => {
-  const link = (n) => 'https://thinkaliker.github.io/MapTracer/#' + 'x'.repeat(n);
+  const link = (n) => 'https://maptracer.app/#' + 'x'.repeat(n);
   const short = makeQr(link(30));
   assert.equal(short.ecl, 'H');
   assert.ok(short.logo > 0 && short.logo % 2 === 1 && (short.size - short.logo) % 2 === 0);
