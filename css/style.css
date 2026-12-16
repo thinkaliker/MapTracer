@@ -1266,6 +1266,21 @@ body {
   color: var(--foreground);
 }
 
+.help .credits {
+  font-size: 13px;
+}
+
+.help .credits li {
+  margin-bottom: 4px;
+}
+
+.made-by {
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
 .help h3 {
   margin-top: 18px;
   margin-bottom: 6px;

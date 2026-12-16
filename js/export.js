@@ -560,7 +560,9 @@ export async function renderRouteImage(canvas, opts) {
   drawRoute(ctx, line, points, stops, view, sm, options.numbers, runs, arrowColor);
   drawWatermark(ctx, s, theme);
   ctx.restore();
-  drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s, theme);
+  const showsElevation = hasProfile || byElevation || (options.stats && elevation?.max != null);
+  const elevationCredit = showsElevation ? ['Elevation: Terrain Tiles (Mapzen)'] : [];
+  drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits, ...elevationCredit])].join(' · '), W, mapH, s, theme);
   if (qrBox?.onMap) drawQrBox();
 
   if (!bandH) return canvas;

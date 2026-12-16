@@ -262,57 +262,55 @@
       <div class="panel">
         <header><h2 id="help-heading">How to use MapTracer</h2></header>
         <section class="help">
-        <ul>
-          <li><strong>Click the map</strong> to add a waypoint to the end of the route. The pencil button on the map turns this off if you just want to look around.</li>
-          <li><strong>Drag a waypoint</strong> to move it. <strong>Right-click</strong> it, or use × in the list, to delete it.</li>
-          <li><strong>Click or drag the small dot</strong> halfway along a segment to insert a waypoint there.</li>
-          <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
-          <li><strong>Follow paths</strong> makes segments follow OpenStreetMap ways for the chosen mode instead of running straight. The small segment badge under each waypoint (straight line or winding path) switches just that segment, for example to cut across a field. A segment whose path would be a big detour starts out straight: that usually means a crossing or path is missing from the map. Click its badge to follow paths anyway.</li>
-          <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
-          <li><strong>Tiles</strong>, at the foot of the layer list (top right of the map), switches the map between light and dark, or follows your system's setting. Satellite imagery stays as it is.</li>
-          <li><strong>Display</strong>, above the profile, can color the route by elevation (blue at its lowest point, through green, to red at its highest) or by distance (blue at the start to red at the finish), and add direction arrows, which help where the route doubles back on itself.</li>
-          <li><strong>Open a GPX file</strong> with the upload button, or drop it on the page, to edit it. A recorded track is simplified to as few waypoints as keep within a few meters of it; a file exported from MapTracer reopens exactly as it was.</li>
-          <li><kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> undoes, <kbd class="kbd">Shift</kbd> + <kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> redoes, <kbd class="kbd">Delete</kbd> removes the selected waypoint.</li>
-        </ul>
-        <h3>Walk, run, bike or car</h3>
-        <p>
-          The mode decides which ways a followed segment may use and how long the route takes. Walking prefers sidewalks and footpaths and
-          is timed with Tobler's hiking function (about 5 km/h on the flat, slower uphill). Running uses the same paths at the speed you set, slowed or sped up by hills in the same proportion as walking. Cycling prefers cycleways and quiet roads and is
-          timed for a steady 110 W rider (about 22 km/h on the flat, at most 40 km/h downhill). Driving uses roads in their legal
-          direction and is timed at typical road speeds, or 60 km/h on straight segments. Times are moving time, without stops.
-        </p>
-        <h3>Two ways to follow paths</h3>
-        <p>
-          <strong>OSRM</strong> asks FOSSGIS's free public routing server, one request a second at most, as its policy asks.
-          <strong>In-browser</strong> downloads the OpenStreetMap ways around each segment from an Overpass server and finds the path in
-          this page, so no routing server is involved. It suits segments of a few kilometers; downloaded areas are kept for a week. Public
-          Overpass servers are often busy, so if you have a NextGIS or FairwayMapper key, paste it in Settings.
-        </p>
-        <h3>Sharing</h3>
-        <p>
-          The page address always contains the whole route: waypoints, names, title, units and map layer. Bookmark it or send it to someone and
-          they'll see exactly what you drew. It's kept after the <code>#</code>, which browsers never send to a server, so nothing is uploaded or
-          stored anywhere. The QR code button, next to Image, shows that address as a QR code to open on a phone, and the image export can include it too. Images have their own choice of light or dark tiles, separate from the map's.
-        </p>
-        <h3>Data</h3>
-        <p>
-          Maps © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, with styles
-          from OpenTopoMap, CyclOSM and HOT, imagery from Esri and trail overlays from Waymarked Trails. Elevation comes from the
-          <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> dataset (SRTM, USGS 3DEP, GMTED
-          and others), so it is approximate, typically to within a few meters. Distances are measured along the route. Place search
-          uses <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>. Routing by
-          <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a>; in-browser routing uses
-          Overpass servers from <a href="https://overpass.private.coffee/" target="_blank" rel="noopener">Private.coffee</a>
-          (<a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">privacy policy</a>),
-          <a href="https://ovp.dresel.systems/" target="_blank" rel="noopener">dresel.systems</a> and overpass-api.de.
-        </p>
-        <h3>Install</h3>
-        <p>
-          MapTracer works as an app: use the install button at the top of the panel (or your browser's Install / Add to Home Screen). It
-          opens offline, though map tiles, elevation and routing still need a connection. Opened from the home screen, it brings back the
-          route you had open last.
-        </p>
-      </section>
+          <h3>Draw</h3>
+          <ul>
+            <li><strong>Click the map</strong> to add a waypoint. The pencil button on the map turns this off so you can look around.</li>
+            <li><strong>Drag a waypoint</strong> to move it. Right-click it, or use × in the list, to delete it.</li>
+            <li><strong>Drag the small dot</strong> halfway along a segment to add a waypoint there.</li>
+            <li><strong>Drag ⋮⋮</strong> in the list to reorder waypoints, or focus it and press ↑ or ↓. Click a name to rename it.</li>
+            <li><kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> undoes and <kbd class="kbd">Shift</kbd> + <kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> redoes. <kbd class="kbd">Delete</kbd> removes the selected waypoint.</li>
+          </ul>
+
+          <h3>Follow paths</h3>
+          <ul>
+            <li><strong>Walk, Run, Bike and Car</strong> set which roads and paths a route can follow and how long it takes. Times are moving time. Run uses the speed you enter.</li>
+            <li><strong>Follow paths</strong> routes new segments along roads and paths. The badge under each waypoint switches its segment between straight and following paths.</li>
+            <li>A segment that would take a long detour starts out straight, since a path or crossing is probably missing from the map. Click its badge to follow paths anyway.</li>
+            <li><strong>OSRM</strong> uses a free public routing server. <strong>In-browser</strong> downloads map data and finds the route in the page. It works best for short segments. A NextGIS or FairwayMapper key in Settings makes it more reliable.</li>
+          </ul>
+
+          <h3>Elevation and map</h3>
+          <ul>
+            <li>Hover the profile or the route to see the distance, elevation, grade and time at that point.</li>
+            <li><strong>Display</strong>, above the profile, colors the route by elevation or distance and adds direction arrows.</li>
+            <li><strong>Tiles</strong>, at the bottom of the layer list, switches the map between light and dark or follows your system.</li>
+          </ul>
+
+          <h3>Share and export</h3>
+          <ul>
+            <li>The page address holds the whole route. <strong>Copy link</strong> to share it. Nothing is uploaded or stored anywhere.</li>
+            <li><strong>QR code</strong>, next to Image, shows the link as a code to scan with a phone.</li>
+            <li><strong>Image</strong> saves a picture of the route. <strong>GPX</strong> saves it for GPS devices and apps.</li>
+            <li><strong>Open a GPX file</strong> with the upload button, or drop one on the page, to edit it.</li>
+            <li>Install MapTracer from the button at the top of the panel or your browser's menu. It opens offline, but maps, elevation and routing need a connection.</li>
+          </ul>
+
+          <h3>Credits</h3>
+          <ul class="credits">
+            <li>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)</li>
+            <li>Map styles: OpenStreetMap, <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA), <a href="https://www.cyclosm.org" target="_blank" rel="noopener">CyclOSM</a>, and Humanitarian by <a href="https://www.hotosm.org" target="_blank" rel="noopener">HOT</a>, hosted by <a href="https://openstreetmap.fr" target="_blank" rel="noopener">OSM France</a></li>
+            <li>Satellite imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community</li>
+            <li>Trail overlays © <a href="https://waymarkedtrails.org" target="_blank" rel="noopener">Waymarked Trails</a> (CC-BY-SA)</li>
+            <li>Elevation from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> by Mapzen, on AWS Open Data (<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">data sources</a>)</li>
+            <li>Place search by <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a></li>
+            <li>Routing by the <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a> server</li>
+            <li>In-browser routing data from Overpass servers at <a href="https://overpass.private.coffee/" target="_blank" rel="noopener">Private.coffee</a> (<a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">privacy policy</a>), <a href="https://ovp.dresel.systems/" target="_blank" rel="noopener">dresel.systems</a> and <a href="https://overpass-api.de" target="_blank" rel="noopener">overpass-api.de</a>, plus NextGIS and FairwayMapper with your key</li>
+            <li><a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a> (BSD-2-Clause), <a href="https://basecoatui.com" target="_blank" rel="noopener">Basecoat</a> (MIT), <a href="https://github.com/kazuhikoarase/qrcode-generator" target="_blank" rel="noopener">qrcode-generator</a> by Kazuhiko Arase (MIT) and icons adapted from <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a> (ISC)</li>
+            <li>QR Code is a registered trademark of DENSO WAVE INCORPORATED</li>
+          </ul>
+
+          <p class="made-by">Made by Adam (and AI) · <a href="https://github.com/thinkaliker/MapTracer" target="_blank" rel="noopener">GitHub source</a></p>
+        </section>
         <button class="btn dialog-close" data-variant="ghost" data-size="icon-sm" type="button" data-close data-icon="x" aria-label="Close"></button>
       </div>
     </dialog>

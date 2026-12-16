@@ -39,9 +39,9 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, on light or
   dark tiles, with Normal, Large or Larger text (Larger enlarges the panel and the map's labels and
-  route too, for images seen small on a phone), optionally colored by elevation or distance, with direction arrows, and with the
-  link's QR code, plus a small MapTracer.app mark in the corner; or a GPX track for Garmin, Strava,
-  Komoot and the like.
+  route too, for images seen small on a phone), optionally colored by elevation or distance, with
+  direction arrows, and with the link's QR code, plus a small MapTracer.app mark in the corner; or
+  a GPX track for Garmin, Strava, Komoot and the like.
 - **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
   installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
   to the fewest waypoints that stay within a few meters of it, 2 m at first and looser only to
@@ -128,9 +128,22 @@ the app needs offline, add it to its `SHELL` list (the tests check every entry e
 
 ## Credits
 
-Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Map styles ©
-OpenTopoMap (CC-BY-SA), CyclOSM, and the Humanitarian OpenStreetMap Team. Imagery © Esri, Maxar,
-Earthstar Geographics, and the GIS User Community. Trail overlays © Waymarked Trails.
-[Leaflet](https://leafletjs.com) (BSD-2-Clause), [Basecoat](https://basecoatui.com) (MIT) and
-[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT).
-"QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL)
+- Map styles: OpenStreetMap, [OpenTopoMap](https://opentopomap.org) (CC-BY-SA),
+  [CyclOSM](https://www.cyclosm.org), and Humanitarian by [HOT](https://www.hotosm.org), hosted by
+  [OSM France](https://openstreetmap.fr)
+- Satellite imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community
+- Trail overlays © [Waymarked Trails](https://waymarkedtrails.org) (CC-BY-SA)
+- Elevation from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) by Mapzen, on AWS
+  Open Data ([data sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))
+- Place search by [Nominatim](https://nominatim.org)
+- Routing by the [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) server
+- In-browser routing data from Overpass servers at [Private.coffee](https://overpass.private.coffee/),
+  [dresel.systems](https://ovp.dresel.systems/) and [overpass-api.de](https://overpass-api.de), plus
+  NextGIS and FairwayMapper with your key
+- [Leaflet](https://leafletjs.com) (BSD-2-Clause), [Basecoat](https://basecoatui.com) (MIT),
+  [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT) and
+  icons adapted from [Lucide](https://lucide.dev) (ISC)
+- QR Code is a registered trademark of DENSO WAVE INCORPORATED
+
+Made by Adam (and AI).
