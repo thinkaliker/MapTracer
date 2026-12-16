@@ -147,7 +147,7 @@ function loadImage(url) {
 function loadTiles(def, view, W, H) {
   const tz = clamp(Math.round(view.z), 0, def.maxNativeZoom);
   const n = 2 ** tz;
-  const size = 256 * 2 ** (view.z - tz);
+  const size = (256 * view.k) / n; // view.k is 2^z, unless the tiles are drawn larger than their zoom
   const jobs = [];
   for (let ty = Math.floor(view.top / size); ty * size < view.top + H; ty++) {
     if (ty < 0 || ty >= n) continue;
@@ -357,7 +357,9 @@ function drawStats(ctx, box, s, info, theme) {
   stats.forEach(({ label, value, unit }, i) => {
     const x = box.x + i * colW;
     ctx.fillStyle = theme.muted;
-    ctx.font = `600 ${12.5 * s}px ${FONT}`;
+    let ls = 12.5 * s;
+    ctx.font = `600 ${ls}px ${FONT}`;
+    while (ctx.measureText(label.toUpperCase()).width > colW - 10 * s && ls > 8 * s) ctx.font = `600 ${(ls -= 0.5)}px ${FONT}`;
     ctx.fillText(label.toUpperCase(), x, y);
     let vs = 30 * s;
     const us = 16 * s;
@@ -397,7 +399,13 @@ export async function renderRouteImage(canvas, opts) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  const s = Math.min(W, H) / 1000;
+  // `s` sizes the panel, watermark, credits and QR code; `sm` the route and markers. `ui` enlarges
+  // the first, for images seen small on a phone; `mapScale` the second, and the map itself: its
+  // tiles come from a zoom level further out, drawn larger, so its labels grow too.
+  const ui = options.ui || 1;
+  const mapScale = options.mapScale || 1;
+  const s = (Math.min(W, H) / 1000) * ui;
+  const sm = (Math.min(W, H) / 1000) * mapScale;
   const pad = Math.round(40 * s);
   const dark = options.tiles === 'dark';
   const theme = THEMES[dark ? 'dark' : 'light'];
@@ -409,10 +417,10 @@ export async function renderRouteImage(canvas, opts) {
   let profileBox = null;
   if (options.stats && hasProfile && wide) {
     bandH = Math.round(STATS_H * s + 2 * pad);
-    statsBox = { x: pad, w: Math.round(W * 0.38) };
+    statsBox = { x: pad, w: Math.round(Math.min(W * 0.38 * ui, W * 0.55)) };
     profileBox = { x: statsBox.x + statsBox.w + pad, w: W - statsBox.w - 3 * pad, h: bandH - 2 * pad + 8 * s };
   } else if (options.stats && hasProfile) {
-    const profH = Math.round(H * 0.15);
+    const profH = Math.round(H * 0.15 * (1 + (ui - 1) / 2));
     bandH = Math.round(STATS_H * s + profH + 2.6 * pad);
     statsBox = { x: pad, w: W - 2 * pad };
     profileBox = { x: pad, w: W - 2 * pad, h: profH, below: true };
@@ -424,24 +432,33 @@ export async function renderRouteImage(canvas, opts) {
     profileBox = { x: pad, w: W - 2 * pad, h: bandH - 2 * pad };
   }
 
-  // The QR code goes at the right of the panel, or on the map when there's no panel. Whole pixels
-  // per module keep it sharp (and readable by more scanners); about 3 or more reads well off a screen.
-  // Except on the white panel, it sits on a white card with its own quiet zone (3 modules: the
-  // card's edge adds the rest).
+  // The QR code goes at the right of the panel (in a tall image, beside the profile and as tall as
+  // it, so the title and stats keep the full width), or on the map when there's no panel. Whole
+  // pixels per module keep it sharp (and readable by more scanners); about 3 or more reads well off a
+  // screen. Except on the white panel, it sits on a white card with its own quiet zone (3 modules:
+  // the card's edge adds the rest).
   const qr = options.qr && link ? makeQr(link) : null;
   let qrBox = null;
   if (qr) {
-    const module = Math.max(2, Math.round(clamp((210 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
     const card = dark || !bandH;
-    const side = module * (qr.size + (card ? 6 : 0));
     const quiet = card ? 3 : 0;
-    if (bandH) {
+    const cells = qr.size + 2 * quiet;
+    const besideProfile = profileBox?.below;
+    const module = besideProfile
+      ? Math.max(2, Math.floor(profileBox.h / cells))
+      : Math.max(2, Math.round(clamp((210 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
+    const side = module * cells;
+    if (besideProfile) {
+      bandH += Math.max(0, side - profileBox.h); // a code too dense for the profile's height
+      profileBox.w -= side + pad;
+      qrBox = { x: W - pad - side, y: H - bandH + pad + STATS_H * s + 0.6 * pad, side, quiet, card };
+    } else if (bandH) {
       bandH = Math.max(bandH, Math.round(side + 1.5 * pad));
       const room = side + pad;
       if (profileBox && !profileBox.below && statsBox) profileBox.h = bandH - 2 * pad + 8 * s;
       else if (profileBox && !statsBox) profileBox.h = bandH - 2 * pad;
       if (profileBox) profileBox.w -= room;
-      if (statsBox && !(profileBox && !profileBox.below)) statsBox.w -= room;
+      else statsBox.w -= room;
       qrBox = { x: W - pad - side, y: H - bandH + Math.round((bandH - side) / 2), side, quiet, card };
     } else {
       // In a corner of the map chosen once the route's place on it is known.
@@ -466,10 +483,11 @@ export async function renderRouteImage(canvas, opts) {
   // Map: the base layer (darkened for dark tiles, unless it's imagery), then any trail overlays.
   ctx.fillStyle = theme.mapBg;
   ctx.fillRect(0, 0, W, mapH);
-  const view = fitView(line, W, mapH, options.framing, Math.round(22 * s));
+  const view = fitView(line, W, mapH, options.framing, Math.round(22 * sm));
   if (qrBox?.onMap) Object.assign(qrBox, cardCorner(qrBox, line, points, view, W, mapH, s));
   const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
-  const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
+  const tileView = { ...view, z: view.z - Math.log2(mapScale) };
+  const tileSets = await Promise.all(defs.map((def) => loadTiles(def, tileView, W, mapH)));
   const darken = dark && darkable(layer);
   const canFilter = typeof ctx.filter === 'string';
   ctx.save();
@@ -505,7 +523,7 @@ export async function renderRouteImage(canvas, opts) {
       : options.color === 'distance'
         ? (d) => heightColor(total > 0 ? d / total : 0)
         : () => C.route;
-  drawRoute(ctx, line, points, stops, view, s, options.numbers, runs, arrowColor);
+  drawRoute(ctx, line, points, stops, view, sm, options.numbers, runs, arrowColor);
   drawWatermark(ctx, s, theme);
   ctx.restore();
   drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s, theme);
