@@ -1119,7 +1119,7 @@ body {
 
 .export-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 230px;
+  grid-template-columns: minmax(0, 1fr) 250px;
   gap: 20px;
   min-height: 0;
 }
@@ -1181,7 +1181,8 @@ body {
 
 .choices.inline {
   flex-direction: row;
-  gap: 20px;
+  flex-wrap: wrap;
+  column-gap: 14px;
 }
 
 .choices small {

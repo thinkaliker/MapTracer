@@ -25,6 +25,15 @@ export const EXPORT_SIZES = {
   story: { w: 1080, h: 1920, label: 'Story' },
 };
 
+// Text size: Large and Larger enlarge the panel, watermark and QR code (`ui`) and the map with its
+// route and markers (`map`: tiles from a zoom level further out, drawn larger), for images seen
+// small on a phone.
+export const TEXT_SIZES = {
+  normal: { label: 'Normal', ui: 1, map: 1 },
+  large: { label: 'Large', ui: 1.3, map: 1.25 },
+  larger: { label: 'Larger', ui: 1.6, map: 1.5 },
+};
+
 // Route and marker colors, the same on light and dark tiles.
 const C = {
   route: '#d6246e',
@@ -339,13 +348,16 @@ function drawCredits(ctx, credits, W, mapH, s, theme) {
   ctx.fillText(credits, W - padX, mapH - boxH / 2);
 }
 
+// Title, subtitle, then the stats in `box.cols` columns (one row, or two rows of two).
 function drawStats(ctx, box, s, info, theme) {
   const { title, count, activity, stats } = info;
   let y = box.y;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillStyle = theme.ink;
-  ctx.font = `700 ${36 * s}px ${FONT}`;
+  let ts = 36 * s; // a long title shrinks a little before it's cut short
+  ctx.font = `700 ${ts}px ${FONT}`;
+  while (ctx.measureText(title).width > box.w && ts > 27 * s) ctx.font = `700 ${(ts -= 1)}px ${FONT}`;
   ctx.fillText(fitText(ctx, title, box.w), box.x, y);
   y += 46 * s;
   ctx.fillStyle = theme.muted;
@@ -353,9 +365,11 @@ function drawStats(ctx, box, s, info, theme) {
   ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · ${activity}`, box.x, y);
   y += 38 * s;
 
-  const colW = box.w / stats.length;
+  const colW = box.w / box.cols;
+  const top = y;
   stats.forEach(({ label, value, unit }, i) => {
-    const x = box.x + i * colW;
+    const x = box.x + (i % box.cols) * colW;
+    y = top + Math.floor(i / box.cols) * STATS_ROW * s;
     ctx.fillStyle = theme.muted;
     let ls = 12.5 * s;
     ctx.font = `600 ${ls}px ${FONT}`;
@@ -383,15 +397,16 @@ function drawStats(ctx, box, s, info, theme) {
   });
 }
 
-const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
+const STATS_HEAD = 84; // height of the title and subtitle, at s = 1
+const STATS_ROW = 66; // and of each row of stats
 
 /**
  * Draws the export into `canvas`. `line` is the full route and `points` its waypoints;
  * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
  * `stops` are the waypoints' indexes in `line`; `credits` lists any routing services used; `link` is
  * the route's address, for the QR code.
- * options: { size, framing, tiles ('light' or 'dark'), stats, profile, numbers, soften, color ('',
- * 'elevation' or 'distance'), arrows, qr }
+ * options: { size, framing, tiles ('light' or 'dark'), text (a TEXT_SIZES key), stats, profile,
+ * numbers, soften, color ('', 'elevation' or 'distance'), arrows, qr }
  */
 export async function renderRouteImage(canvas, opts) {
   const { line, points, stops, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], link, options } = opts;
@@ -399,16 +414,26 @@ export async function renderRouteImage(canvas, opts) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  // `s` sizes the panel, watermark, credits and QR code; `sm` the route and markers. `ui` enlarges
-  // the first, for images seen small on a phone; `mapScale` the second, and the map itself: its
-  // tiles come from a zoom level further out, drawn larger, so its labels grow too.
-  const ui = options.ui || 1;
-  const mapScale = options.mapScale || 1;
-  const s = (Math.min(W, H) / 1000) * ui;
-  const sm = (Math.min(W, H) / 1000) * mapScale;
-  const pad = Math.round(40 * s);
+  // `s` sizes the panel, watermark, credits and QR code; `sm` the route and markers (see TEXT_SIZES).
+  const { ui, map: mapScale } = TEXT_SIZES[options.text] || TEXT_SIZES.normal;
+  const base = Math.min(W, H) / 1000;
+  const s = base * ui;
+  const sm = base * mapScale;
+  const pad = Math.round(40 * base * Math.sqrt(ui)); // margins grow more slowly than the text
   const dark = options.tiles === 'dark';
   const theme = THEMES[dark ? 'dark' : 'light'];
+
+  const stats = [
+    { label: 'Distance', ...distanceParts(distance, units) },
+    { label: 'Moving time', ...durationParts(seconds) },
+  ];
+  if (elevation?.max != null) {
+    const u = UNITS[units];
+    const elev = (m) => ({ value: numberFormat(0).format(m * u.elevPerM), unit: u.elev });
+    stats.push({ label: 'Ascent', ...elev(elevation.up) }, { label: 'Descent', ...elev(elevation.down) });
+  }
+  const statsH = (rows) => (STATS_HEAD + STATS_ROW * rows) * s;
+  const qr = options.qr && link ? makeQr(link) : null;
 
   const hasProfile = options.profile && elevation?.samples?.some((x) => x.e != null);
   const wide = W / H > 1.3;
@@ -416,44 +441,53 @@ export async function renderRouteImage(canvas, opts) {
   let statsBox = null;
   let profileBox = null;
   if (options.stats && hasProfile && wide) {
-    bandH = Math.round(STATS_H * s + 2 * pad);
-    statsBox = { x: pad, w: Math.round(Math.min(W * 0.38 * ui, W * 0.55)) };
+    // Title and stats on the left: one row of four, or two rows of two when a row would leave the
+    // profile (beside them, with the QR code as wide as the panel is tall) under 30% of the width.
+    const colW = 152 * s;
+    const room = (cols) => {
+      const qrW = qr ? statsH(Math.ceil(stats.length / cols)) + pad : 0;
+      return W - 3 * pad - cols * colW - qrW;
+    };
+    const cols = Math.min(stats.length, room(4) >= 0.3 * W ? 4 : 2);
+    const rows = Math.ceil(stats.length / cols);
+    bandH = Math.round(statsH(rows) + 2 * pad);
+    statsBox = { x: pad, w: Math.round(cols * colW), cols, rows };
     profileBox = { x: statsBox.x + statsBox.w + pad, w: W - statsBox.w - 3 * pad, h: bandH - 2 * pad + 8 * s };
   } else if (options.stats && hasProfile) {
     const profH = Math.round(H * 0.15 * (1 + (ui - 1) / 2));
-    bandH = Math.round(STATS_H * s + profH + 2.6 * pad);
-    statsBox = { x: pad, w: W - 2 * pad };
+    bandH = Math.round(statsH(1) + profH + 2.6 * pad);
+    statsBox = { x: pad, w: W - 2 * pad, cols: stats.length, rows: 1 };
     profileBox = { x: pad, w: W - 2 * pad, h: profH, below: true };
   } else if (options.stats) {
-    bandH = Math.round(STATS_H * s + 2 * pad);
-    statsBox = { x: pad, w: W - 2 * pad };
+    bandH = Math.round(statsH(1) + 2 * pad);
+    statsBox = { x: pad, w: W - 2 * pad, cols: stats.length, rows: 1 };
   } else if (hasProfile) {
     bandH = Math.round(H * (wide ? 0.2 : 0.17) + 2 * pad);
     profileBox = { x: pad, w: W - 2 * pad, h: bandH - 2 * pad };
   }
 
-  // The QR code goes at the right of the panel (in a tall image, beside the profile and as tall as
-  // it, so the title and stats keep the full width), or on the map when there's no panel. Whole
-  // pixels per module keep it sharp (and readable by more scanners); about 3 or more reads well off a
-  // screen. Except on the white panel, it sits on a white card with its own quiet zone (3 modules:
-  // the card's edge adds the rest).
-  const qr = options.qr && link ? makeQr(link) : null;
+  // The QR code goes at the right of the panel, as tall as it (in a tall image, beside the profile
+  // and as tall as that, so the title and stats keep the full width), or on the map when there's
+  // no panel. Whole pixels per module keep it sharp (and readable by more scanners); 3 or more reads
+  // well off a screen, so a dense code makes the panel taller. Except on the white panel, it sits on
+  // a white card with its own quiet zone (3 modules: the card's edge adds the rest).
   let qrBox = null;
   if (qr) {
     const card = dark || !bandH;
     const quiet = card ? 3 : 0;
     const cells = qr.size + 2 * quiet;
+    const least = Math.max(2, Math.round(3.4 * base));
     const besideProfile = profileBox?.below;
-    const module = besideProfile
-      ? Math.max(2, Math.floor(profileBox.h / cells))
-      : Math.max(2, Math.round(clamp((210 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
+    const module = !bandH
+      ? Math.max(2, Math.round(clamp((210 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)))
+      : Math.max(least, Math.floor((besideProfile ? profileBox.h : bandH - 1.2 * pad) / cells));
     const side = module * cells;
     if (besideProfile) {
-      bandH += Math.max(0, side - profileBox.h); // a code too dense for the profile's height
+      bandH += Math.max(0, side - profileBox.h);
       profileBox.w -= side + pad;
-      qrBox = { x: W - pad - side, y: H - bandH + pad + STATS_H * s + 0.6 * pad, side, quiet, card };
+      qrBox = { x: W - pad - side, y: H - bandH + pad + statsH(1) + 0.6 * pad, side, quiet, card };
     } else if (bandH) {
-      bandH = Math.max(bandH, Math.round(side + 1.5 * pad));
+      bandH = Math.max(bandH, Math.round(side + 1.2 * pad));
       const room = side + pad;
       if (profileBox && !profileBox.below && statsBox) profileBox.h = bandH - 2 * pad + 8 * s;
       else if (profileBox && !statsBox) profileBox.h = bandH - 2 * pad;
@@ -538,19 +572,10 @@ export async function renderRouteImage(canvas, opts) {
   ctx.fillRect(0, mapH, W, Math.max(1, s));
 
   if (statsBox) {
-    const stats = [
-      { label: 'Distance', ...distanceParts(distance, units) },
-      { label: 'Moving time', ...durationParts(seconds) },
-    ];
-    if (elevation?.max != null) {
-      const u = UNITS[units];
-      const elev = (m) => ({ value: numberFormat(0).format(m * u.elevPerM), unit: u.elev });
-      stats.push({ label: 'Ascent', ...elev(elevation.up) }, { label: 'Descent', ...elev(elevation.down) });
-    }
     drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, activity, stats }, theme);
   }
   if (profileBox) {
-    const y = profileBox.below ? mapH + pad + STATS_H * s + 0.6 * pad : mapH + pad - 4 * s;
+    const y = profileBox.below ? mapH + pad + statsH(1) + 0.6 * pad : mapH + pad - 4 * s;
     drawProfile(ctx, {
       x: profileBox.x,
       y,

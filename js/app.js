@@ -1693,6 +1693,7 @@ function exportOptions() {
     numbers: $('#exp-numbers').checked,
     soften: $('#exp-soften').checked,
     tiles: exportDialog.querySelector('input[name="exp-tiles"]:checked')?.value || 'light',
+    text: exportDialog.querySelector('input[name="exp-text"]:checked')?.value || 'normal',
     color: exportDialog.querySelector('input[name="exp-color"]:checked')?.value || '',
     arrows: $('#exp-arrows').checked,
     qr: $('#exp-qr').checked,
@@ -1750,8 +1751,10 @@ if (savedExport) {
   if (radio && EXPORT_SIZES[savedExport.size]) radio.checked = true;
   const frame = exportDialog.querySelector(`input[name="exp-frame"][value="${savedExport.framing}"]`);
   if (frame && FRAMINGS[savedExport.framing]) frame.checked = true;
-  const tiles = exportDialog.querySelector(`input[name="exp-tiles"][value="${savedExport.tiles}"]`);
-  if (tiles) tiles.checked = true;
+  for (const k of ['tiles', 'text']) {
+    const radio = exportDialog.querySelector(`input[name="exp-${k}"][value="${savedExport[k]}"]`);
+    if (radio) radio.checked = true;
+  }
   for (const k of ['stats', 'profile', 'numbers', 'soften', 'qr']) if (k in savedExport) $(`#exp-${k}`).checked = !!savedExport[k];
 }
 if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;

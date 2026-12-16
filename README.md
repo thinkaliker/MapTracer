@@ -38,7 +38,8 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   it as a QR code (with the MapTracer logo and name in the middle) to open it on a phone.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, on light or
-  dark tiles, optionally colored by elevation or distance, with direction arrows, and with the
+  dark tiles, with Normal, Large or Larger text (Larger enlarges the panel and the map's labels and
+  route too, for images seen small on a phone), optionally colored by elevation or distance, with direction arrows, and with the
   link's QR code, plus a small MapTracer.app mark in the corner; or a GPX track for Garmin, Strava,
   Komoot and the like.
 - **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
