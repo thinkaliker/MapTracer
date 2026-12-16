@@ -10,7 +10,8 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   along a segment to insert one. Right-click a waypoint to delete it.
 - **Edit the list**: the sidebar lists every waypoint with its distance from the start, the
   length of the leg and its elevation. Drag to reorder (or use ↑/↓ on the handle), rename, or
-  delete. Reverse, close the loop, out-and-back, and undo/redo (Ctrl/⌘+Z) are in the toolbar.
+  delete. Reverse, close the loop and out-and-back are in the toolbar; undo/redo (Ctrl/⌘+Z) sit
+  under the pencil on the map.
 - **Follow paths, or don't**: switch on "Follow paths" and segments follow OSM ways for the
   chosen mode; the button beside each segment's length in the list flips just that segment back
   to a straight line (say, to cut across a field). Two routers, picked per route: FOSSGIS's public
@@ -70,7 +71,10 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   elevation and routing still need a connection. Installed with Chrome, it also opens MapTracer
   links: on Android, and on Windows, Mac and Linux from Chrome 139 (the app's settings can turn
   this off). A link loads in the app's open window rather than a new one (`launch_handler` in the
-  manifest). iOS opens links in Safari whatever is installed.
+  manifest). iOS opens links in Safari whatever is installed. On Windows, Mac and Linux it opens
+  links to the GitHub Pages copy too (below).
+- **Map buttons**: + and − (hidden on touch screens, where pinching zooms) and Zoom to route; the
+  pencil, with undo and redo under it; and your location.
 
 ## Entirely client-side
 
@@ -146,7 +150,12 @@ directory `/`), with a redirect rule sending `www` to the apex. GitHub Pages ser
 at `thinkaliker.github.io/MapTracer/`, where a banner at the top of the panel points to
 maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
 saved routes and settings; the banner says to move routes with Export all and Import. Both
-update on every push to `main`.
+update on every push to `main`. Only maptracer.app can be installed (the page links the manifest
+only there). Its manifest's `scope_extensions` claims `https://thinkaliker.github.io`, which
+agrees in `/.well-known/web-app-origin-association` of the thinkaliker.github.io repo (scope
+`/MapTracer/`), so the app installed with Chrome or Edge 139+ on a computer also opens
+thinkaliker.github.io/MapTracer/ links; the copy, finding itself in the app's window, moves to
+maptracer.app with the route. Android doesn't support this yet.
 The service worker (`sw.js`) is network-first and checks each file with the server, so deploys
 need no version bump whatever cache lifetime the host sets; if you add a file
 the app needs offline, add it to its `SHELL` list (the tests check every entry exists).

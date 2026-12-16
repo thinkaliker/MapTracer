@@ -5,6 +5,7 @@
   "id": "./",
   "start_url": "./",
   "scope": "./",
+  "scope_extensions": [{ "type": "origin", "origin": "https://thinkaliker.github.io" }],
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",

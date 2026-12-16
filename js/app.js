@@ -252,14 +252,39 @@ map.on('overlayadd overlayremove', () => {
   writeHash();
 });
 
-L.control.zoom({ position: 'topright' }).addTo(map);
+const zoomControl = L.control.zoom({ position: 'topright' }).addTo(map);
+
+// Zoom to route goes with + and −, and stays when touch screens hide those (pinching zooms).
+{
+  const fit = L.DomUtil.create('button', '', zoomControl.getContainer());
+  fit.type = 'button';
+  fit.id = 'fit';
+  fit.title = 'Zoom to route';
+  fit.setAttribute('aria-label', 'Zoom to route');
+  fit.innerHTML = ICONS.fit;
+  L.DomEvent.disableClickPropagation(fit);
+}
+
+// Drawing on or off, with undo and redo beside it: a stray tap's waypoint on a phone is gone in
+// one more tap, without opening the panel.
+const EditControl = L.Control.extend({
+  options: { position: 'topright' },
+  onAdd() {
+    const el = L.DomUtil.create('div', 'leaflet-bar mt-bar mt-edit-bar');
+    el.innerHTML = `
+      <button type="button" id="draw-toggle" aria-pressed="true">${ICONS.pencil}</button>
+      <button type="button" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${ICONS.undo}</button>
+      <button type="button" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">${ICONS.redo}</button>`;
+    L.DomEvent.disableClickPropagation(el);
+    return el;
+  },
+});
 
 const ToolsControl = L.Control.extend({
   options: { position: 'topright' },
   onAdd() {
     const el = L.DomUtil.create('div', 'leaflet-bar mt-bar');
     el.innerHTML = `
-      <button type="button" id="draw-toggle" aria-pressed="true">${ICONS.pencil}</button>
       <button type="button" id="stops-toggle" aria-pressed="false">${ICONS.pin}</button>
       <button type="button" id="locate" title="Go to my location" aria-label="Go to my location">${ICONS.locate}</button>`;
     L.DomEvent.disableClickPropagation(el);
@@ -300,6 +325,7 @@ const SearchControl = L.Control.extend({
 
 new RouteButton().addTo(map);
 new SearchControl().addTo(map);
+new EditControl().addTo(map);
 new ToolsControl().addTo(map);
 let scaleControl = null;
 
