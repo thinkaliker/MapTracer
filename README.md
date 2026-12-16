@@ -34,6 +34,16 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
   optional Waymarked Trails hiking and cycling overlays. Tiles can be light, dark (the drawn styles
   inverted with their hues kept, so parks stay green and water blue) or follow the system setting.
+- **My routes**: routes are saved in the browser. A route with a name saves itself with every
+  change; **New route** (the + button at the top of the panel) asks about one that isn't saved yet,
+  suggesting a name from what the page already knows, with no lookups of its own: a city named in
+  its routed paths' OpenStreetMap data, the place you last searched for if the route is in it, or the
+  street or trail it mostly follows, then the date ("Park Boulevard Walk", "Run on Dec 16"). The
+  folder button lists saved routes, newest first, to open, duplicate or delete, and Export all /
+  Import move them between browsers as one file. Opening a link or file doesn't save it until you
+  change it, and viewing a shared link never does. Clearing browser data deletes saved routes, and
+  Safari can delete them after 7 days without a visit unless MapTracer is on the home screen, so
+  keep an export.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it, or show
   it as a QR code (with the MapTracer logo and name in the middle) to open it on a phone.
 - **Shared links open a view of the route**: Copy link, the QR codes and the link saved in a GPX
@@ -49,8 +59,8 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   route too, for images seen small on a phone), optionally colored by elevation or distance, with
   direction arrows, and with the link's QR code, plus a small MapTracer.app mark in the corner; or
   a GPX track for Garmin, Strava, Komoot and the like.
-- **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
-  installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
+- **Open a GPX file** to edit it as a new route: use Open GPX in My routes or drop it on the page
+  (or, with the app installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
   to the fewest waypoints that stay within a few meters of it, 2 m at first and looser only to
   keep it under about 250; a route is taken point for point; named `<wpt>` places near the line
   keep their names. Segments come in straight, so the shape is exact; switch any to follow paths.
@@ -66,6 +76,7 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 
 There is no server or account of its own, and no API key is needed. The site is static files,
 and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
+Saved routes are those same codes, kept in the browser's `localStorage`.
 A shared link's `?share` (before the `#`) only tells the page to open the route view-only.
 
 Everything, including waypoints, which segments follow paths, names, title and settings, is
@@ -123,7 +134,7 @@ No build step. Serve the folder and open it:
 
 ```sh
 python3 -m http.server 8000
-node tools/test.mjs   # unit tests: codec, geometry, timing, routing, PWA file list
+node tools/test.mjs   # unit tests: codec, geometry, timing, routing, naming, saved routes, PWA file list
 ```
 
 Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core, toast

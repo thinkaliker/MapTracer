@@ -336,6 +336,14 @@ function parsePacked(code) {
  * whether the segment into point i + 1 follows OSM ways, and missing settings are their defaults.
  * Throws on a damaged route.
  */
+/** The route in `hash` with its title replaced (for a saved copy under another name). */
+export function retitleHash(hash, title) {
+  const r = parseHash(hash);
+  if (!r) return hash;
+  const points = r.points.map((p, i) => ({ ...p, name: r.names[i] || '', follow: i > 0 && r.follow[i - 1] }));
+  return buildHash({ ...r, points, title });
+}
+
 export function parseHash(hash) {
   const body = hash.replace(/^#/, '');
   if (!body) return null;

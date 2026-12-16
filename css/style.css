@@ -1197,6 +1197,146 @@ body {
   gap: 16px;
 }
 
+/* My routes: the saved routes, newest first, each with its shape. */
+.routes-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.routes-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.routes-tools .input {
+  flex: 1 1 100%;
+}
+
+.routes-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-route {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0;
+  border-top: 1px solid var(--border);
+}
+
+.saved-route:first-child {
+  border-top: 0;
+}
+
+.saved-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.saved-open:hover,
+.saved-open:focus-visible {
+  background: var(--accent);
+}
+
+.saved-shape {
+  flex: none;
+  width: 44px;
+  height: 32px;
+  border-radius: 6px;
+  background: var(--muted);
+}
+
+.saved-shape polyline {
+  fill: none;
+  stroke: var(--mt-route);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.saved-shape circle {
+  fill: var(--mt-start);
+}
+
+.saved-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.saved-title {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.saved-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.saved-route.is-open .saved-title {
+  color: var(--mt-text-accent);
+}
+
+.saved-route .badge {
+  flex: none;
+  margin-right: 4px;
+}
+
+.saved-none,
+.routes-empty {
+  margin: 0;
+  padding: 16px 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+#routes-dialog footer {
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+/* Save this route?: the name, with the other suggestions as one-tap choices. */
+.save-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.name-chips .btn {
+  font-weight: 500;
+}
+
 .settings h3,
 .help h3 {
   margin: 4px 0 0;
@@ -1484,6 +1624,14 @@ html:not(.viewing) #stops-toggle,
   }
 
   .follow-note .unit {
+    display: none;
+  }
+}
+
+/* Narrow phones: with the install button showing too, the panel header keeps the logo and drops
+   the name, so every button fits. */
+@media (max-width: 400px) {
+  .brand:has(#install-btn:not([hidden])) .brand-name {
     display: none;
   }
 }

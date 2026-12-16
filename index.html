@@ -46,6 +46,8 @@
           </svg>
           <span class="brand-name">MapTracer</span>
           <span class="spacer"></span>
+          <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="new-route" type="button" data-icon="plus" data-tooltip="New route" data-side="bottom" aria-label="New route"></button>
+          <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="routes-btn" type="button" data-icon="folder" data-tooltip="My routes" data-side="bottom" aria-label="My routes"></button>
           <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="install-btn" type="button" data-icon="install" data-tooltip="Install as an app" data-side="bottom" aria-label="Install MapTracer as an app" hidden></button>
           <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="settings-btn" type="button" data-icon="settings" data-tooltip="Settings and API keys" data-side="bottom" aria-label="Settings and API keys"></button>
           <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="help-btn" type="button" data-icon="help" data-tooltip="How to use" data-side="bottom" data-align="end" aria-label="How to use MapTracer"></button>
@@ -113,7 +115,6 @@
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="loop" type="button" data-icon="loop" data-tooltip="Close the loop" data-side="bottom" aria-label="Close the loop back to the start"></button>
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="outback" type="button" data-icon="outback" data-tooltip="Out and back" data-side="bottom" aria-label="Out and back: return the way you came"></button>
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="fit" type="button" data-icon="fit" data-tooltip="Zoom to route" data-side="bottom" aria-label="Zoom to route"></button>
-          <button class="btn" data-variant="ghost" data-size="icon-sm" id="open-gpx" type="button" data-open-gpx data-icon="upload" data-tooltip="Open a GPX file" data-side="bottom" aria-label="Open a GPX file"></button>
           <input type="file" id="gpx-file" accept=".gpx,application/gpx+xml" hidden />
           <span class="spacer"></span>
           <div class="button-group" role="group" aria-label="Units">
@@ -304,13 +305,20 @@
             <li><strong>Tiles</strong>, at the bottom of the layer list, switches the map between light and dark or follows your system.</li>
           </ul>
 
+          <h3>My routes</h3>
+          <ul>
+            <li>A route with a name saves itself in this browser as you draw. <strong>My routes</strong>, the folder button at the top of the panel, lists your saved routes.</li>
+            <li><strong>New route</strong> starts over. If the route you have open isn't saved, you're asked whether to save it, with a name suggested from its paths or your last search.</li>
+            <li><strong>Export all</strong> saves a backup file, and <strong>Import</strong> adds the routes from one. Keep a backup: clearing browser data deletes saved routes, and Safari can delete them after 7 days without a visit unless MapTracer is on your home screen.</li>
+          </ul>
+
           <h3>Share and export</h3>
           <ul>
-            <li><strong>Copy link</strong> to share the route. The link holds the whole route, so nothing is uploaded or stored anywhere.</li>
+            <li><strong>Copy link</strong> to share the route. The link holds the whole route, so nothing is uploaded.</li>
             <li>A shared link opens the route to view, with its stats, profile and directions to the start. <strong>Edit this route</strong> there opens your own copy in the editor.</li>
             <li><strong>QR code</strong>, next to Image, shows the link as a code to scan with a phone.</li>
             <li><strong>Image</strong> saves a picture of the route. <strong>GPX</strong> saves it for GPS devices and apps.</li>
-            <li><strong>Open a GPX file</strong> with the upload button, or drop one on the page, to edit it.</li>
+            <li><strong>Open a GPX file</strong> from My routes, or drop one on the page, to edit it as a new route.</li>
             <li>Install MapTracer from the button at the top of the panel or your browser's menu. It opens offline, but maps, elevation and routing need a connection. Installed with Chrome, it also opens MapTracer links.</li>
           </ul>
 
@@ -331,6 +339,62 @@
           <p class="made-by">Made by Adam (and AI) · <a href="https://github.com/thinkaliker/MapTracer" target="_blank" rel="noopener">GitHub source</a></p>
         </section>
         <button class="btn dialog-close" data-variant="ghost" data-size="icon-sm" type="button" data-close data-icon="x" aria-label="Close"></button>
+      </div>
+    </dialog>
+
+    <dialog class="dialog" id="routes-dialog" aria-labelledby="routes-heading">
+      <div class="panel">
+        <header>
+          <h2 id="routes-heading">My routes</h2>
+          <p>Saved in this browser only. A route with a name saves itself as you draw.</p>
+        </header>
+        <section class="routes-body">
+          <div class="routes-tools">
+            <input class="input" type="search" id="routes-search" placeholder="Search routes" aria-label="Search routes" autocomplete="off" spellcheck="false" hidden />
+            <button class="btn" id="routes-new" type="button" data-icon="plus">New route</button>
+            <button class="btn" data-variant="outline" type="button" data-open-gpx data-icon="upload">Open GPX</button>
+          </div>
+          <ul class="routes-list" id="routes-list"></ul>
+          <p class="routes-empty" id="routes-empty">No saved routes yet. Give a route a name and it's saved here, or save it when you start a new one.</p>
+        </section>
+        <footer>
+          <button class="btn" data-variant="ghost" id="routes-export" type="button" data-icon="download">Export all</button>
+          <button class="btn" data-variant="ghost" id="routes-import" type="button" data-icon="upload">Import</button>
+          <input type="file" id="routes-file" accept=".json,application/json" hidden />
+        </footer>
+        <button class="btn dialog-close" data-variant="ghost" data-size="icon-sm" type="button" data-close data-icon="x" aria-label="Close"></button>
+      </div>
+    </dialog>
+
+    <dialog class="dialog" id="save-dialog" aria-labelledby="save-heading">
+      <div class="panel narrow">
+        <header>
+          <h2 id="save-heading">Save this route?</h2>
+          <p>It isn't saved yet. Saved routes are in My routes.</p>
+        </header>
+        <section class="save-body">
+          <label class="label" for="save-name">Name</label>
+          <input class="input" id="save-name" type="text" maxlength="80" autocomplete="off" spellcheck="false" />
+          <div class="name-chips" id="save-chips" aria-label="Other names"></div>
+        </section>
+        <footer>
+          <button class="btn" data-variant="ghost" type="button" data-answer="cancel">Cancel</button>
+          <button class="btn" data-variant="outline" type="button" data-answer="discard">Don't save</button>
+          <button class="btn" type="button" data-answer="save">Save</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-heading">
+      <div class="panel narrow">
+        <header>
+          <h2 id="confirm-heading"></h2>
+          <p id="confirm-text"></p>
+        </header>
+        <footer>
+          <button class="btn" data-variant="outline" type="button" data-answer="cancel">Cancel</button>
+          <button class="btn" data-variant="destructive" type="button" data-answer="ok" id="confirm-ok"></button>
+        </footer>
       </div>
     </dialog>
 

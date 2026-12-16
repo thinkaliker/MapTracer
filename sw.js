@@ -20,6 +20,8 @@ const SHELL = [
   './js/gpx.js',
   './js/icons.js',
   './js/layers.js',
+  './js/library.js',
+  './js/naming.js',
   './js/pace.js',
   './js/profile.js',
   './js/qr.js',

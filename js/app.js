@@ -19,7 +19,7 @@ import {
   numberFormat,
   pointAtDistance,
 } from './geo.js';
-import { buildHash, encodePoints, parseHash } from './codec.js';
+import { buildHash, encodePoints, parseHash, retitleHash } from './codec.js';
 import { computeProfile } from './elevation.js';
 import { drawProfile, heightColor } from './profile.js';
 import { drawQr, makeQr } from './qr.js';
@@ -40,6 +40,8 @@ import {
   testOverpassServer,
 } from './routing.js';
 import { directionsLink, editLink, isShareUrl, viewLink } from './share.js';
+import { createLibrary, exportRoutes, parseExport } from './library.js';
+import { suggestNames, uniqueName } from './naming.js';
 
 const L = window.L;
 const $ = (sel) => document.querySelector(sel);
@@ -77,23 +79,38 @@ function localeUnits() {
 /* ---------- state ---------- */
 
 const savedOverlays = prefs.get('overlays');
+// A new route's settings: this browser's own, whatever the last link said.
+const preferredSettings = () => ({
+  mode: MODES[prefs.get('mode')] ? prefs.get('mode') : DEFAULT_MODE,
+  engine: ENGINES[prefs.get('engine')] ? prefs.get('engine') : DEFAULT_ENGINE,
+  follow: prefs.get('follow') === true, // how new segments are drawn
+  runKmh: Number(prefs.get('runKmh')) > 0 ? Number(prefs.get('runKmh')) : DEFAULT_RUN_KMH,
+  units: UNITS[prefs.get('units')] ? prefs.get('units') : localeUnits(),
+});
 const state = {
   // { id, lat, lng, name, follow, auto, detour } describe each waypoint and the segment arriving at it:
   // follow: whether it follows OSM ways; auto: whether that came from the default rather than being
   // chosen for this segment; detour: set when an auto segment was straightened (see applyDetourRule).
   points: [],
   title: '',
-  mode: MODES[prefs.get('mode')] ? prefs.get('mode') : DEFAULT_MODE,
-  engine: ENGINES[prefs.get('engine')] ? prefs.get('engine') : DEFAULT_ENGINE,
-  follow: prefs.get('follow') === true, // how new segments are drawn
-  runKmh: Number(prefs.get('runKmh')) > 0 ? Number(prefs.get('runKmh')) : DEFAULT_RUN_KMH,
-  units: UNITS[prefs.get('units')] ? prefs.get('units') : localeUnits(),
+  ...preferredSettings(),
   layer: LAYERS[prefs.get('layer')] ? prefs.get('layer') : DEFAULT_LAYER,
   overlays: Array.isArray(savedOverlays) ? savedOverlays.filter((k) => OVERLAYS[k]) : [],
   selectedId: null,
   drawing: true,
 };
 let nextId = 1;
+// Saved routes ("My routes", see below): which one is open, if any, and the route as it was opened,
+// so a route that's only been looked at isn't saved.
+let storage = null;
+try {
+  storage = window.localStorage;
+} catch {
+  /* blocked: nothing can be saved */
+}
+const library = createLibrary(storage || { getItem: () => null, setItem: () => { throw new Error('unavailable'); } });
+let currentId = null;
+let openedHash = '';
 const makePoint = (lat, lng, name = '', follow = state.follow, auto = true) => ({ id: nextId++, lat, lng, name, follow, auto });
 const indexOfId = (id) => state.points.findIndex((p) => p.id === id);
 const kindOf = (i, n) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'mid');
@@ -389,7 +406,7 @@ function legOf(i) {
   const b = state.points[i];
   if (!b.follow) return b.detour ? { kind: 'detour', detour: b.detour } : { kind: 'line' };
   const r = routes.get(legKey(state.points[i - 1], b));
-  if (r?.status === 'ok') return { kind: 'path', path: r.path, seconds: r.seconds };
+  if (r?.status === 'ok') return { kind: 'path', path: r.path, seconds: r.seconds, names: r.names };
   return { kind: r?.status === 'error' ? 'error' : 'pending', error: r?.error };
 }
 
@@ -446,7 +463,7 @@ function scheduleRouting() {
   }
   const { engine, mode } = state;
   const settle = (key, result) =>
-    routes.set(key, result.path ? { status: 'ok', path: result.path, seconds: result.seconds } : { status: 'error', error: result.error });
+    routes.set(key, result.path ? { status: 'ok', path: result.path, seconds: result.seconds, names: result.names } : { status: 'error', error: result.error });
   const failure = (err) => {
     if (!(err instanceof RoutingError)) console.error(err);
     return { error: err instanceof RoutingError ? err.message : 'Routing failed unexpectedly.' };
@@ -606,6 +623,7 @@ function renderRouted() {
   scheduleElevation();
   renderStats();
   renderProfile();
+  if (currentId && !viewing && !routingBusy()) library.update(currentId, { distance: geom.total });
 }
 
 const legLayer = L.layerGroup().addTo(map); // dashes over segments still routing, or that failed
@@ -1118,9 +1136,13 @@ function writeHash() {
   const h = buildHash(state);
   if (h === lastHash) return;
   lastHash = h;
-  if (!viewing) prefs.set('lastRoute', h); // reopened from the home screen, the app has no URL to restore from
-  // replaceState, not location.hash: no history entry per edit, and no hashchange event.
-  history.replaceState(null, '', `${location.pathname}${location.search}${h ? '#' + h : ''}`);
+  if (!viewing) {
+    prefs.set('lastRoute', h); // reopened from the home screen, the app has no URL to restore from
+    autosave(h);
+  }
+  // replaceState, not location.hash: no history entry per edit, and no hashchange event. The
+  // entry's state (which saved route it is) stays.
+  history.replaceState(history.state, '', `${location.pathname}${location.search}${h ? '#' + h : ''}`);
 }
 
 function writeHashSoon() {
@@ -1128,8 +1150,11 @@ function writeHashSoon() {
   hashTimer = setTimeout(writeHash, 400);
 }
 
-/** Loads the route in a fragment. Returns true if it held any waypoints. */
-function applyHash(hash) {
+/**
+ * Loads the route in a fragment, as the saved route `routeId` if it's one (by default, the one
+ * this history entry was opened as). Returns true if it held any waypoints.
+ */
+function applyHash(hash, routeId = history.state?.routeId) {
   let parsed = null;
   try {
     parsed = parseHash(hash);
@@ -1138,6 +1163,7 @@ function applyHash(hash) {
     toast('The route in this link couldn’t be read.');
   }
   applyParsed(parsed);
+  attachSaved(routeId);
   resetHistory();
   render();
   return state.points.length > 0;
@@ -1166,8 +1192,9 @@ function applyParsed(parsed) {
   syncUnits();
 }
 
+// A fragment we didn't write ourselves: someone pasted a different link into this tab, or went
+// back or forward to another route.
 window.addEventListener('hashchange', () => {
-  // Only a fragment we didn't write ourselves: someone pasted a different link into this tab.
   if (location.hash.replace(/^#/, '') === lastHash) return;
   if (applyHash(location.hash)) fitRoute();
 });
@@ -1434,7 +1461,14 @@ $('#outback').addEventListener('click', () => {
   pts.push(...back);
   commit();
 });
-$('#clear').addEventListener('click', () => {
+$('#clear').addEventListener('click', async () => {
+  const n = state.points.length;
+  const ok = await confirmAction({
+    title: `Clear all ${numberFormat(0).format(n)} waypoint${n === 1 ? '' : 's'}?`,
+    text: currentId ? `They’re removed from ${state.title ? `“${state.title}”` : 'this route'} in My routes too. Undo brings them back.` : 'Undo brings them back.',
+    ok: 'Clear',
+  });
+  if (!ok) return;
   state.points = [];
   state.selectedId = null;
   commit();
@@ -1641,6 +1675,7 @@ function setupSearch(el) {
           b.lastChild.textContent = rest.join(', ');
           b.addEventListener('click', () => {
             const [s, n, w, e2] = place.boundingbox.map(Number);
+            prefs.set('lastPlace', { name: place.name || name, bbox: [s, n, w, e2] }); // to suggest route names
             map.fitBounds([[s, w], [n, e2]], { maxZoom: 16 });
             hideSearchResults();
           });
@@ -1983,19 +2018,11 @@ async function openGpx(file) {
     return toast(`Couldn’t open ${file.name}`, { description: err.message, category: 'error' });
   }
   if (viewing) startEditing({ quiet: true });
-  // Undo history covers waypoints and the title; the toast's Undo also puts back any settings
-  // the file changed (mode, and for MapTracer files units, router and map layers).
-  const before = { mode: state.mode, units: state.units, runKmh: state.runKmh, engine: state.engine, layer: state.layer, overlays: [...state.overlays] };
-  const undoAction = {
-    label: 'Undo',
-    run: () => {
-      Object.assign(state, { mode: before.mode, units: before.units, runKmh: before.runKmh, engine: before.engine });
-      setBaseLayer(before.layer);
-      setOverlays(before.overlays);
-      syncUnits();
-      undo();
-    },
-  };
+  // A file opens as a new route, after the one open is saved or let go.
+  if (viewing) startEditing({ quiet: true });
+  else if (!(await leaveRoute())) return;
+  $('#routes-dialog').close();
+  history.pushState({ routeId: null }, '', `${location.pathname}${location.search}`);
   openSidebar(false);
 
   // A file MapTracer exported links back to the route it came from: reopen that exactly,
@@ -2009,12 +2036,8 @@ async function openGpx(file) {
     }
     if (parsed?.points.length) {
       applyParsed(parsed);
-      commit();
-      fitRoute();
-      return toast(`Opened ${state.title || file.name}`, {
-        description: 'Restored from the MapTracer link saved in the file.',
-        action: undoAction,
-      });
+      openedRoute();
+      return toast(`Opened ${state.title || file.name}`, { description: 'Restored from the MapTracer link saved in the file.' });
     }
   }
 
@@ -2027,8 +2050,7 @@ async function openGpx(file) {
     state.mode = gpx.mode;
     prefs.set('mode', state.mode);
   }
-  commit();
-  fitRoute();
+  openedRoute();
   const n = numberFormat(0).format;
   let description =
     gpx.kind === 'track'
@@ -2041,7 +2063,7 @@ async function openGpx(file) {
   if (gpx.kind !== 'waypoints') description += ' Segments are straight; switch any of them to follow paths.';
   const extra = gpx.tracks + gpx.routes - 1;
   if (extra > 0) description += ` The file has ${extra} more track${extra === 1 ? '' : 's'} or route${extra === 1 ? '' : 's'}; this is the first.`;
-  toast(`Opened ${state.title || file.name}`, { description, action: undoAction, duration: 8000 });
+  toast(`Opened ${state.title || file.name}`, { description, duration: 8000 });
 }
 
 const gpxInput = $('#gpx-file');
@@ -2141,6 +2163,330 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
   renderProfile();
 });
 
+/* ---------- My routes: routes saved in this browser ---------- */
+
+// A saved route keeps up with every change. One that isn't saved yet saves itself once it has a
+// name and a waypoint and has changed since it was opened (a route only looked at isn't saved);
+// otherwise it's saved when it's left, if the person chooses (see leaveRoute).
+function autosave(h) {
+  if (currentId && !library.get(currentId)) currentId = null; // deleted, maybe in another tab
+  if (currentId) {
+    if (library.get(currentId).hash !== h && !library.update(currentId, savedFields(h))) storageFailed();
+  } else if (state.title && state.points.length && h !== openedHash) {
+    saveRoute(h);
+  }
+}
+
+const savedFields = (h) => ({
+  title: state.title,
+  hash: h,
+  mode: state.mode,
+  distance: geom.total,
+  count: state.points.length,
+  updated: Date.now(),
+});
+
+function saveRoute(h = buildHash(state)) {
+  const entry = library.add(savedFields(h));
+  if (!entry) return storageFailed();
+  currentId = entry.id;
+  setHistoryRoute(currentId);
+}
+
+let storageWarned = false;
+function storageFailed() {
+  if (storageWarned) return;
+  storageWarned = true;
+  toast('Couldn’t save this route', {
+    description: 'This browser’s storage is full or turned off. Its link still holds the whole route.',
+    category: 'error',
+  });
+}
+
+// Which saved route this history entry is, kept with the entry (not in the link, which is shared).
+function setHistoryRoute(id) {
+  history.replaceState({ ...history.state, routeId: id }, '');
+}
+
+// The saved route a loaded route is: the one its history entry was opened as, or else one with
+// exactly the same link.
+function attachSaved(routeId) {
+  const h = buildHash(state);
+  openedHash = h;
+  currentId = (routeId && library.get(routeId) ? routeId : h && library.findByHash(h)?.id) || null;
+  setHistoryRoute(currentId);
+}
+
+// After a route is opened from a file: a new route (unless it matches a saved one), with fresh undo.
+function openedRoute() {
+  attachSaved(null);
+  resetHistory();
+  render();
+  fitRoute();
+}
+
+// Names to suggest for the route open, from its paths' data and the last place searched for.
+function nameSuggestions() {
+  const names = { streets: {}, cities: {} };
+  for (let i = 1; i < state.points.length; i++) {
+    const leg = legOf(i);
+    if (leg.kind !== 'path' || !leg.names) continue;
+    for (const k of ['streets', 'cities']) {
+      for (const [name, m] of Object.entries(leg.names[k] || {})) names[k][name] = (names[k][name] || 0) + m;
+    }
+  }
+  return suggestNames({ mode: state.mode, points: state.points, total: geom.total, names, place: prefs.get('lastPlace') });
+}
+
+// Answers from a dialog whose buttons carry data-answer: resolves with that answer, or 'cancel'
+// if it's closed another way (Escape, or a click outside it).
+function answer(dialog) {
+  return new Promise((resolve) => {
+    const onClick = (e) => {
+      const b = e.target.closest('[data-answer]');
+      if (b) dialog.close(b.dataset.answer);
+    };
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('click', onClick);
+    dialog.addEventListener(
+      'close',
+      () => {
+        dialog.removeEventListener('click', onClick);
+        resolve(dialog.returnValue || 'cancel');
+      },
+      { once: true },
+    );
+    dialog.showModal();
+  });
+}
+
+/** Asks to confirm something that can't be taken back lightly. Resolves true to go ahead. */
+async function confirmAction({ title, text, ok }) {
+  $('#confirm-heading').textContent = title;
+  $('#confirm-text').textContent = text;
+  $('#confirm-ok').textContent = ok;
+  return (await answer($('#confirm-dialog'))) === 'ok';
+}
+
+/**
+ * Before the route that's open gives way to another: an unsaved one with waypoints asks whether
+ * to save it, under its own name or a suggested one. Resolves false if the person cancels.
+ */
+async function leaveRoute() {
+  if (hashTimer) writeHash(); // a name still being typed
+  if (viewing || currentId || !state.points.length) return true;
+  const suggested = nameSuggestions();
+  const input = $('#save-name');
+  input.value = state.title || suggested[0];
+  const chips = $('#save-chips');
+  chips.replaceChildren(
+    ...suggested.map((name) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.dataset.variant = 'outline';
+      b.dataset.size = 'xs';
+      b.textContent = name;
+      b.addEventListener('click', () => {
+        input.value = name;
+        input.focus();
+      });
+      return b;
+    }),
+  );
+  chips.hidden = suggested.length < 2 && !state.title;
+  const dialog = $('#save-dialog');
+  const onKey = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      dialog.close('save');
+    }
+  };
+  input.addEventListener('keydown', onKey);
+  const choice = await answer(dialog);
+  input.removeEventListener('keydown', onKey);
+  if (choice === 'cancel') return false;
+  if (choice === 'save') {
+    let name = input.value.trim() || suggested[0];
+    // A suggested name taken by another saved route gets a number; one typed in stays as typed.
+    if (suggested.includes(name)) name = uniqueName(name, library.list().map((r) => r.title));
+    state.title = name;
+    $('#title').value = name;
+    saveRoute();
+    writeHash();
+    toast(`Saved “${name}”`, { description: 'It’s in My routes.' });
+  }
+  return true;
+}
+
+// A new, empty route with this browser's own settings, as a new history entry (Back returns).
+async function newRoute({ ask = true } = {}) {
+  if (ask && !(await leaveRoute())) return;
+  $('#routes-dialog').close();
+  history.pushState({ routeId: null }, '', `${location.pathname}${location.search}`);
+  Object.assign(state, preferredSettings());
+  syncUnits();
+  applyHash('', null);
+}
+$('#new-route').addEventListener('click', () => newRoute());
+$('#routes-new').addEventListener('click', () => newRoute());
+
+async function openSaved(id) {
+  if (id === currentId) return $('#routes-dialog').close();
+  if (!(await leaveRoute())) return;
+  const r = library.get(id);
+  if (!r) return renderRoutesList();
+  $('#routes-dialog').close();
+  history.pushState({ routeId: id }, '', `${location.pathname}${location.search}#${r.hash}`);
+  if (applyHash(`#${r.hash}`, id)) fitRoute();
+  openSidebar(false);
+}
+
+// "3 min. ago", "2 days ago", or the date for older.
+function whenText(t) {
+  const s = (Date.now() - t) / 1000;
+  const rel = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' });
+  if (s < 60) return 'just now';
+  if (s < 3600) return rel.format(-Math.round(s / 60), 'minute');
+  if (s < 86400) return rel.format(-Math.round(s / 3600), 'hour');
+  if (s < 7 * 86400) return rel.format(-Math.round(s / 86400), 'day');
+  const d = new Date(t);
+  const year = d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year });
+}
+
+// The route's shape from its waypoints, for the list: an SVG polyline fitted to a w × h box.
+function shapeOf(hash, w = 44, h = 32, pad = 4) {
+  let pts;
+  try {
+    pts = parseHash(`#${hash}`)?.points;
+  } catch {
+    return '';
+  }
+  if (!pts?.length) return '';
+  const k = Math.cos((pts[0].lat * Math.PI) / 180);
+  const xs = pts.map((p) => p.lng * k);
+  const ys = pts.map((p) => -p.lat);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const scale = Math.min((w - 2 * pad) / (x1 - x0 || 1), (h - 2 * pad) / (y1 - y0 || 1));
+  const ox = (w - (x1 - x0) * scale) / 2;
+  const oy = (h - (y1 - y0) * scale) / 2;
+  const at = xs.map((x, i) => `${(ox + (x - x0) * scale).toFixed(1)},${(oy + (ys[i] - y0) * scale).toFixed(1)}`);
+  return `<svg class="saved-shape" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${at.join(' ')}"/><circle cx="${at[0].split(',')[0]}" cy="${at[0].split(',')[1]}" r="2.2"/></svg>`;
+}
+
+const routesList = $('#routes-list');
+const routesSearch = $('#routes-search');
+
+function renderRoutesList() {
+  const all = library.list();
+  routesSearch.hidden = all.length < 8;
+  const q = routesSearch.hidden ? '' : routesSearch.value.trim().toLowerCase();
+  const shown = q ? all.filter((r) => (r.title || '').toLowerCase().includes(q)) : all;
+  $('#routes-empty').hidden = all.length > 0;
+  $('#routes-export').disabled = !all.length;
+  routesList.replaceChildren(
+    ...shown.map((r) => {
+      const li = document.createElement('li');
+      li.className = 'saved-route' + (r.id === currentId ? ' is-open' : '');
+      li.dataset.id = r.id;
+      const title = r.title || 'Untitled route';
+      li.innerHTML = `
+        <button type="button" class="saved-open">${shapeOf(r.hash)}<span class="saved-text"><span class="saved-title"></span><span class="saved-meta"></span></span></button>
+        ${r.id === currentId ? '<span class="badge" data-variant="secondary">Open</span>' : ''}
+        <button type="button" class="btn" data-variant="ghost" data-size="icon-sm" data-action="duplicate">${ICONS.copy}</button>
+        <button type="button" class="btn" data-variant="ghost" data-size="icon-sm" data-action="delete">${ICONS.trash}</button>`;
+      li.querySelector('.saved-title').textContent = title;
+      const meta = [r.count ? formatDistance(r.distance || 0, state.units) : 'No waypoints', MODES[r.mode]?.label, whenText(r.updated)];
+      li.querySelector('.saved-meta').textContent = meta.filter(Boolean).join(' · ');
+      for (const [action, label] of [['duplicate', 'Duplicate'], ['delete', 'Delete']]) {
+        const b = li.querySelector(`[data-action="${action}"]`);
+        b.title = label;
+        b.setAttribute('aria-label', `${label} ${title}`);
+      }
+      return li;
+    }),
+  );
+  if (q && !shown.length) {
+    const li = document.createElement('li');
+    li.className = 'saved-none';
+    li.textContent = 'No saved routes match.';
+    routesList.append(li);
+  }
+}
+
+routesList.addEventListener('click', async (e) => {
+  const li = e.target.closest('.saved-route');
+  if (!li) return;
+  const r = library.get(li.dataset.id);
+  if (!r) return renderRoutesList();
+  const action = e.target.closest('[data-action]')?.dataset.action;
+  if (action === 'duplicate') {
+    const title = uniqueName(`${r.title || 'Untitled route'} copy`, library.list().map((x) => x.title));
+    const { id: _id, ...fields } = r;
+    if (!library.add({ ...fields, title, hash: retitleHash(r.hash, title), created: Date.now(), updated: Date.now() })) storageFailed();
+    renderRoutesList();
+  } else if (action === 'delete') {
+    const ok = await confirmAction({
+      title: `Delete “${r.title || 'Untitled route'}”?`,
+      text: r.id === currentId ? 'It’s removed from My routes, and a new route starts.' : 'It’s removed from My routes in this browser.',
+      ok: 'Delete',
+    });
+    if (!ok) return;
+    library.remove(r.id);
+    if (r.id === currentId) {
+      currentId = null;
+      newRoute({ ask: false });
+    }
+    renderRoutesList();
+  } else if (e.target.closest('.saved-open')) {
+    openSaved(r.id);
+  }
+});
+routesSearch.addEventListener('input', renderRoutesList);
+
+$('#routes-btn').addEventListener('click', () => {
+  if (hashTimer) writeHash();
+  routesSearch.value = '';
+  renderRoutesList();
+  $('#routes-dialog').showModal();
+});
+// Saved from another tab.
+addEventListener('storage', (e) => {
+  if (e.key === library.KEY && $('#routes-dialog').open) renderRoutesList();
+});
+
+$('#routes-export').addEventListener('click', () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const file = exportRoutes(library.list(), `${location.origin}${location.pathname}`);
+  download(new Blob([file], { type: 'application/json' }), `maptracer-routes-${day}.json`);
+});
+$('#routes-import').addEventListener('click', () => $('#routes-file').click());
+$('#routes-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const readable = (hash) => {
+    try {
+      return Boolean(parseHash(`#${hash}`));
+    } catch {
+      return false;
+    }
+  };
+  let entries;
+  try {
+    entries = parseExport(await file.text(), readable);
+  } catch (err) {
+    return toast(`Couldn’t import ${file.name}`, { description: err.message, category: 'error' });
+  }
+  const added = library.addMany(entries);
+  renderRoutesList();
+  if (added < 0) storageFailed();
+  else if (!entries.length) toast('No routes in that file.');
+  else if (!added) toast('Those routes are all saved already.');
+  else toast(`Imported ${added} route${added === 1 ? '' : 's'}`, { description: added < entries.length ? `${entries.length - added} were saved already.` : undefined });
+});
+
 /* ---------- view mode: what a shared link opens ---------- */
 
 // The heading, and the start for directions. Kept up to date in the editor too, though hidden there.
@@ -2183,7 +2529,7 @@ function setViewing(on) {
 function startEditing({ quiet = false } = {}) {
   if (!viewing) return;
   setViewing(false);
-  history.replaceState(null, '', editLink(location.href));
+  history.replaceState(history.state, '', editLink(location.href));
   lastHash = null; // so writing the address saves the route as the one the installed app reopens
   render();
   if (quiet) return;

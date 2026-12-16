@@ -1,7 +1,7 @@
 // Unit checks for the pure modules: node tools/test.mjs
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { buildHash, decodePoints, encodePoints, parseHash } from '../js/codec.js';
+import { buildHash, decodePoints, encodePoints, parseHash, retitleHash } from '../js/codec.js';
 import {
   climb,
   cumulative,
@@ -19,6 +19,8 @@ import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 import { prepareImport } from '../js/gpx.js';
 import { arrowSpots, distanceAt, distanceRuns, heightRuns, simplify } from '../js/geo.js';
 import { directionsLink, editLink, isShareUrl, viewLink } from '../js/share.js';
+import { mostlyInside, suggestNames, uniqueName } from '../js/naming.js';
+import { createLibrary, exportRoutes, parseExport } from '../js/library.js';
 
 let passed = 0;
 const tests = [];
@@ -335,6 +337,24 @@ test('in-browser routing: walking takes the sidewalk, driving the road', async (
   await assert.rejects(routeLocal({ lat: 0, lng: 0 }, { lat: 0.5, lng: 0.5 }, 'walk'), /too far apart/);
 });
 
+test('in-browser routing reports the street names and city along the path', async () => {
+  // A main street tagged with its city, and an unnamed alley, far from the block above.
+  const S = { id: 21, lat: 10, lon: 10 };
+  const M = { id: 22, lat: 10, lon: 10.004 };
+  const T = { id: 23, lat: 10, lon: 10.008 };
+  const ways = {
+    elements: [
+      way(30, [S, M], { highway: 'residential', name: 'Main Street', 'addr:city': 'Springfield' }),
+      way(31, [M, T], { highway: 'service' }),
+    ],
+  };
+  globalThis.fetch = async () => new Response(JSON.stringify(ways), { status: 200 });
+  const { names } = await routeLocal({ lat: 10, lng: 10.0002 }, { lat: 10, lng: 10.0078 }, 'walk');
+  assert.deepEqual(Object.keys(names.streets), ['Main Street']);
+  assert.ok(Math.abs(names.streets['Main Street'] - 416) < 10, `Main Street ${names.streets['Main Street']} m`);
+  assert.deepEqual(Object.keys(names.cities), ['Springfield']);
+});
+
 // Distance in meters from p to the polyline through `line` (flat approximation, fine at this scale).
 function offLine(p, line) {
   const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
@@ -504,6 +524,65 @@ test('directions to the start: Apple Maps, the Android maps app, or Google Maps'
   assert.equal(directionsLink(start, 'Start of Loop (east)', ua.android), 'geo:32.73186,-117.14930?q=32.73186,-117.14930(Start%20of%20Loop%20east)');
   assert.equal(directionsLink(start, '', ua.android), 'geo:32.73186,-117.14930?q=32.73186,-117.14930');
   assert.equal(directionsLink(start, 'x', ua.windows), 'https://www.google.com/maps/dir/?api=1&destination=32.73186,-117.14930');
+});
+
+test('route names: a city in the path data, then the place searched for, the main street, the date', () => {
+  const pts = [{ lat: 32.73, lng: -117.15 }, { lat: 32.74, lng: -117.14 }];
+  const date = new Date(2026, 11, 16);
+  const locale = 'en-US';
+  const base = { mode: 'run', points: pts, total: 1000, date, locale };
+  assert.deepEqual(suggestNames(base), ['Run on Dec 16']);
+  const streets = { 'Park Boulevard': 600, 'El Prado': 300 };
+  assert.deepEqual(suggestNames({ ...base, names: { streets } }), ['Park Boulevard Run', 'Run on Dec 16']);
+  // Under half the route, the street is still offered, after the date.
+  assert.deepEqual(suggestNames({ ...base, total: 2000, names: { streets } }), ['Run on Dec 16', 'Park Boulevard Run']);
+  const place = { name: 'Balboa Park', bbox: [32.72, 32.75, -117.16, -117.13] };
+  assert.deepEqual(suggestNames({ ...base, names: { streets }, place }), ['Balboa Park Run', 'Park Boulevard Run', 'Run on Dec 16']);
+  // A place the route isn't in is ignored.
+  assert.deepEqual(suggestNames({ ...base, place: { name: 'Paris', bbox: [48.8, 48.9, 2.2, 2.4] } }), ['Run on Dec 16']);
+  // Any city named in the paths comes first, the one covering the most route if several.
+  const cities = { 'San Diego': 400, 'La Mesa': 50 };
+  assert.deepEqual(suggestNames({ ...base, names: { streets, cities }, place })[0], 'San Diego Run');
+  assert.equal(suggestNames({ ...base, mode: 'bike' })[0], 'Ride on Dec 16');
+  assert.equal(suggestNames({ ...base, mode: 'car', names: { cities } })[0], 'San Diego Drive');
+  assert.equal(mostlyInside(pts, [32.735, 32.8, -117.2, -117.1]), true, 'half the waypoints, with the padding');
+  assert.equal(uniqueName('San Diego Run', ['san diego run', 'San Diego Run 2']), 'San Diego Run 3');
+  assert.equal(uniqueName('North Park Run', ['San Diego Run']), 'North Park Run');
+});
+
+test('saved routes: add, update, newest first, find by link, delete, export and import', () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
+  const lib = createLibrary(storage);
+  const h1 = buildHash({ points: [{ lat: 1, lng: 2 }, { lat: 1.01, lng: 2 }], title: 'One' });
+  const h2 = buildHash({ points: [{ lat: 3, lng: 4 }, { lat: 3.01, lng: 4 }], title: 'Two' });
+  const a = lib.add({ title: 'One', hash: h1, mode: 'walk', distance: 1112, count: 2, updated: 1000, created: 1000 });
+  const b = lib.add({ title: 'Two', hash: h2, mode: 'run', distance: 1112, count: 2, updated: 2000, created: 2000 });
+  assert.deepEqual(lib.list().map((r) => r.title), ['Two', 'One']);
+  assert.ok(lib.update(a.id, { updated: 3000 }));
+  assert.deepEqual(lib.list().map((r) => r.title), ['One', 'Two']);
+  assert.equal(lib.findByHash(h2).id, b.id);
+  assert.equal(lib.update('nope', { title: 'x' }), false);
+  // A copy under another name: the same route, retitled.
+  const h3 = retitleHash(h1, 'One copy');
+  assert.equal(parseHash(`#${h3}`).title, 'One copy');
+  assert.deepEqual(parseHash(`#${h3}`).points, parseHash(`#${h1}`).points);
+  // Export, then import into an empty browser and into this one (nothing new).
+  const file = exportRoutes(lib.list(), 'https://maptracer.app/');
+  assert.ok(file.includes(`"link": "https://maptracer.app/#${h1}"`));
+  const readable = (h) => Boolean(parseHash(`#${h}`));
+  const entries = parseExport(file, readable);
+  assert.equal(entries.length, 2);
+  assert.equal(lib.addMany(entries), 0);
+  const fresh = createLibrary({ getItem: () => null, setItem: () => {} });
+  assert.equal(fresh.addMany(entries), 2);
+  assert.throws(() => parseExport('{"routes": []}', readable), /isn’t a MapTracer routes file/);
+  assert.throws(() => parseExport('not json', readable), /isn’t a MapTracer routes file/);
+  lib.remove(a.id);
+  assert.deepEqual(lib.list().map((r) => r.title), ['Two']);
+  // Storage that refuses: add says so.
+  const full = createLibrary({ getItem: () => null, setItem: () => { throw new Error('quota'); } });
+  assert.equal(full.add({ title: 'x', hash: h1 }), null);
 });
 
 test('QR codes: H with a badge for short links, Q for long, none past the limit', () => {

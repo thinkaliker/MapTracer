@@ -96,14 +96,28 @@ async function osrmRequest(points, mode) {
   }
   return data.routes[0].legs.map((leg) => {
     const path = [];
-    for (const step of leg.steps) for (const p of decodePolyline(step.geometry)) pushUnique(path, p);
-    return { path, seconds: mode === 'car' ? leg.duration : null };
+    const names = { streets: {}, cities: {} }; // OSRM gives street names, not cities
+    for (const step of leg.steps) {
+      for (const p of decodePolyline(step.geometry)) pushUnique(path, p);
+      addLength(names.streets, step.name || step.ref, step.distance);
+    }
+    return { path, seconds: mode === 'car' ? leg.duration : null, names };
   });
 }
 
+// Meters along a route by name, for naming routes after the street, trail or city they're on.
+function addLength(byName, name, meters) {
+  name = (name || '').trim();
+  if (name && meters > 0) byName[name] = (byName[name] || 0) + meters;
+}
+
+// The city a way says it's in, if it says: addr:city, is_in:city, or the first part of is_in.
+const cityOf = (tags) => tags['addr:city'] || tags['is_in:city'] || (tags.is_in || '').split(/[,;]/)[0];
+
 /**
  * Routes consecutive waypoints with OSRM: one request for up to 25 waypoints, split back into
- * one path per segment. Returns [{ path, seconds } | { error }] for each segment.
+ * one path per segment. Returns [{ path, seconds, names } | { error }] for each segment, where names
+ * is { streets, cities }: meters along the segment by street (or trail) name, and by city.
  */
 export async function routeOsrm(points, mode) {
   const results = [];
@@ -486,6 +500,7 @@ function buildGraph(ways, mode) {
   const lng = [];
   const adj = [];
   const segs = [];
+  const wayOf = new Map(); // "a,b" -> the way that edge is part of, for names along the path
   const node = (id, g) => {
     let i = index.get(id);
     if (i === undefined) {
@@ -507,11 +522,12 @@ function buildGraph(ways, mode) {
       const len = haversine({ lat: lat[a], lng: lng[a] }, { lat: lat[b], lng: lng[b] });
       if (fwd) adj[a].push(b, len * f);
       if (bwd) adj[b].push(a, len * f);
-      segs.push({ a, b, fwd, bwd, f, len });
+      segs.push({ a, b, fwd, bwd, f, len, way: w });
+      wayOf.set(`${a},${b}`, w).set(`${b},${a}`, w);
       a = b;
     }
   }
-  return { lat, lng, adj, segs };
+  return { lat, lng, adj, segs, wayOf };
 }
 
 // Nearest point on any usable segment, within maxDist meters.
@@ -540,7 +556,8 @@ function addVirtual(g, s) {
   g.lat.push(s.pt.lat);
   g.lng.push(s.pt.lng);
   g.adj.push([]);
-  const { a, b, fwd, bwd, f, len } = s.seg;
+  const { a, b, fwd, bwd, f, len, way } = s.seg;
+  for (const [i, j] of [[a, v], [v, b], [b, v], [v, a]]) g.wayOf.set(`${i},${j}`, way);
   if (fwd) {
     g.adj[a].push(v, s.t * len * f);
     g.adj[v].push(b, (1 - s.t) * len * f);
@@ -617,12 +634,27 @@ function astar(g, from, to, minCost) {
     }
   }
   if (dist[to] === Infinity) return null;
-  const path = [];
-  for (let v = to; v !== -1; v = prev[v]) path.push({ lat: g.lat[v], lng: g.lng[v] });
-  return { path: path.reverse(), cost: dist[to] };
+  const nodes = [];
+  for (let v = to; v !== -1; v = prev[v]) nodes.push(v);
+  nodes.reverse();
+  return { nodes, path: nodes.map((v) => ({ lat: g.lat[v], lng: g.lng[v] })), cost: dist[to] };
 }
 
-/** Routes one segment in the page. Returns { path, seconds }, or throws a RoutingError. */
+// Meters along a found path by street name and by city, from the tags of the ways it uses.
+function namesAlong(g, nodes) {
+  const names = { streets: {}, cities: {} };
+  for (let k = 1; k < nodes.length; k++) {
+    const [u, v] = [nodes[k - 1], nodes[k]];
+    const way = g.wayOf.get(`${u},${v}`);
+    if (!way) continue;
+    const m = haversine({ lat: g.lat[u], lng: g.lng[u] }, { lat: g.lat[v], lng: g.lng[v] });
+    addLength(names.streets, way.tags.name || way.tags.ref, m);
+    addLength(names.cities, cityOf(way.tags), m);
+  }
+  return names;
+}
+
+/** Routes one segment in the page. Returns { path, seconds, names }, or throws a RoutingError. */
 export async function routeLocal(a, b, mode) {
   const d = haversine(a, b);
   const margin = Math.max(400, d * 0.25);
@@ -650,9 +682,10 @@ export async function routeLocal(a, b, mode) {
   const to = addVirtual(g, e);
   if (s.seg === e.seg && ((s.t <= e.t && s.seg.fwd) || (s.t >= e.t && s.seg.bwd))) {
     g.adj[from].push(to, Math.abs(e.t - s.t) * s.seg.len * s.seg.f);
+    g.wayOf.set(`${from},${to}`, s.seg.way);
   }
   const found = astar(g, from, to, MIN_COST[mode] || 0.9);
   if (!found) throw new RoutingError('No connected path between these waypoints in the downloaded area. Try OSRM, or add a waypoint.');
   // For driving the search's cost is travel time in seconds; for the others it's a preference.
-  return { path: found.path, seconds: mode === 'car' ? found.cost : null };
+  return { path: found.path, seconds: mode === 'car' ? found.cost : null, names: namesAlong(g, found.nodes) };
 }
