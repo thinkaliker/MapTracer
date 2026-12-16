@@ -57,7 +57,10 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   A GPX exported by MapTracer reopens exactly, from the link saved inside it.
 - **Install it**: MapTracer is a PWA. Install it from the button in the panel (or your browser's
   Install / Add to Home Screen) and it opens offline and reopens the route you had last. Tiles,
-  elevation and routing still need a connection.
+  elevation and routing still need a connection. Installed with Chrome, it also opens MapTracer
+  links: on Android, and on Windows, Mac and Linux from Chrome 139 (the app's settings can turn
+  this off). A link loads in the app's open window rather than a new one (`launch_handler` in the
+  manifest). iOS opens links in Safari whatever is installed.
 
 ## Entirely client-side
 
