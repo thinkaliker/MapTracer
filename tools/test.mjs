@@ -18,6 +18,7 @@ import { durationParts, routeMode, speedFor, timeAt, timeline } from '../js/pace
 import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 import { prepareImport } from '../js/gpx.js';
 import { arrowSpots, distanceAt, distanceRuns, heightRuns, simplify } from '../js/geo.js';
+import { directionsLink, editLink, isShareUrl, viewLink } from '../js/share.js';
 
 let passed = 0;
 const tests = [];
@@ -474,6 +475,35 @@ test('direction arrows: in each half of each leg, clear of markers, pointing alo
   const back = arrowSpots([[400, 0], [0, 0]], [0, 1], 100).map((a) => Math.round(a.x));
   const out = arrowSpots([[0, 0], [400, 0]], [0, 1], 100).map((a) => Math.round(a.x));
   for (const x of back) assert.ok(out.every((o) => Math.abs(o - x) >= 30));
+});
+
+test('shared links: ?share opens the view, and drops for the editor', () => {
+  assert.equal(isShareUrl('https://maptracer.app/?share#IroAY'), true);
+  assert.equal(isShareUrl('https://maptracer.app/?share=#IroAY'), true);
+  assert.equal(isShareUrl('https://maptracer.app/#IroAY'), false);
+  assert.equal(isShareUrl('https://maptracer.app/#share'), false); // a fragment, not the flag
+  assert.equal(viewLink('https://maptracer.app/#old', 'IroAY'), 'https://maptracer.app/?share#IroAY');
+  assert.equal(viewLink('https://maptracer.app/?share#old', 'IroAY'), 'https://maptracer.app/?share#IroAY');
+  assert.equal(editLink('https://maptracer.app/?share#IroAY'), 'https://maptracer.app/#IroAY');
+  assert.equal(editLink('http://127.0.0.1:8000/?share'), 'http://127.0.0.1:8000/');
+  // A GPX file's link, opened again: the route is still everything after the #.
+  const link = viewLink('https://maptracer.app/', buildHash({ points: [{ lat: 1, lng: 2 }, { lat: 1.001, lng: 2 }], title: 'T' }));
+  assert.equal(parseHash(link.slice(link.indexOf('#'))).title, 'T');
+});
+
+test('directions to the start: Apple Maps, the Android maps app, or Google Maps', () => {
+  const start = { lat: 32.731864, lng: -117.1493 };
+  const ua = {
+    iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1',
+    ipad: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.1 Safari/605.1.15', // iPadOS asks for desktop sites
+    android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36',
+    windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
+  };
+  assert.equal(directionsLink(start, 'x', ua.iphone), 'https://maps.apple.com/?daddr=32.73186,-117.14930');
+  assert.equal(directionsLink(start, 'x', ua.ipad), 'https://maps.apple.com/?daddr=32.73186,-117.14930');
+  assert.equal(directionsLink(start, 'Start of Loop (east)', ua.android), 'geo:32.73186,-117.14930?q=32.73186,-117.14930(Start%20of%20Loop%20east)');
+  assert.equal(directionsLink(start, '', ua.android), 'geo:32.73186,-117.14930?q=32.73186,-117.14930');
+  assert.equal(directionsLink(start, 'x', ua.windows), 'https://www.google.com/maps/dir/?api=1&destination=32.73186,-117.14930');
 });
 
 test('QR codes: H with a badge for short links, Q for long, none past the limit', () => {

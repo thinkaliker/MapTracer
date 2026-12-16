@@ -39,6 +39,7 @@ import {
   setOverpassKeys,
   testOverpassServer,
 } from './routing.js';
+import { directionsLink, editLink, isShareUrl, viewLink } from './share.js';
 
 const L = window.L;
 const $ = (sel) => document.querySelector(sel);
@@ -46,6 +47,9 @@ const ROUTE_COLOR = '#d6246e';
 // Read before anything can rewrite the URL: setting up layers fires events that write the fragment.
 const initialHash = location.hash;
 let started = false;
+// A shared link (?share) opens the route to look at: the map, stats and profile, with editing off
+// until "Edit this route" (see view mode, below). The page's <head> sets the .viewing class early.
+let viewing = isShareUrl(location.href);
 
 /* ---------- per-device preferences (the route itself lives only in the URL) ---------- */
 
@@ -222,12 +226,12 @@ map.on('baselayerchange', (e) => {
   const key = Object.keys(baseLayers).find((k) => baseLayers[k] === e.layer);
   if (!key) return;
   state.layer = key;
-  if (!applyingHash) prefs.set('layer', key);
+  if (!applyingHash && !viewing) prefs.set('layer', key);
   writeHash();
 });
 map.on('overlayadd overlayremove', () => {
   state.overlays = Object.keys(overlayLayers).filter((k) => map.hasLayer(overlayLayers[k]));
-  if (!applyingHash) prefs.set('overlays', state.overlays);
+  if (!applyingHash && !viewing) prefs.set('overlays', state.overlays);
   writeHash();
 });
 
@@ -239,6 +243,7 @@ const ToolsControl = L.Control.extend({
     const el = L.DomUtil.create('div', 'leaflet-bar mt-bar');
     el.innerHTML = `
       <button type="button" id="draw-toggle" aria-pressed="true">${ICONS.pencil}</button>
+      <button type="button" id="stops-toggle" aria-pressed="false">${ICONS.pin}</button>
       <button type="button" id="locate" title="Go to my location" aria-label="Go to my location">${ICONS.locate}</button>`;
     L.DomEvent.disableClickPropagation(el);
     return el;
@@ -306,13 +311,15 @@ const hoverMarker = L.circleMarker([0, 0], {
   interactive: false,
 });
 let markers = new Map(); // point id -> L.Marker
+// Viewing, the map marks the start, the finish and named waypoints; the rest show on request.
+let showAllStops = false;
 let dragging = false;
 let lastDragEnd = 0;
 
 map.on('click', (e) => {
   hideSearchResults();
   // A click lands right after some drags end; don't turn it into a waypoint.
-  if (!state.drawing || dragging || performance.now() - lastDragEnd < 300) return;
+  if (viewing || !state.drawing || dragging || performance.now() - lastDragEnd < 300) return;
   state.points.push(makePoint(e.latlng.lat, e.latlng.lng));
   commit();
   const list = $('#waypoints');
@@ -324,6 +331,7 @@ map.on('zoomend', () => {
 });
 map.on('moveend', () => {
   renderArrows(); // spaced on screen, and only drawn near the view
+  if (viewing) return; // where the editor opens next is up to the editor
   const c = map.getCenter();
   prefs.set('view', { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), zoom: map.getZoom() });
 });
@@ -336,8 +344,14 @@ hitLine.on('mouseout', clearHover);
 function fitRoute(animate = true) {
   const pts = geom.line.length ? geom.line : state.points;
   if (!pts.length) return;
-  if (pts.length === 1) map.setView([pts[0].lat, pts[0].lng], Math.max(map.getZoom(), 14), { animate });
-  else map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng])), { padding: [48, 48], maxZoom: 17, animate });
+  if (pts.length === 1) {
+    map.setView([pts[0].lat, pts[0].lng], Math.max(map.getZoom(), 14), { animate });
+    return;
+  }
+  // A phone's smaller map gets a narrower margin, so the route isn't left a size too small.
+  const size = map.getSize();
+  const pad = Math.min(48, Math.round(Math.min(size.x, size.y) * 0.08));
+  map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng])), { padding: [pad, pad], maxZoom: 17, animate });
 }
 
 // Distance along the route of the point on it nearest to `latlng` (measured on screen).
@@ -566,6 +580,7 @@ function render() {
   writeHash();
   updateButtons();
   syncRouteControls();
+  renderSummary();
 }
 
 // The cheap subset, run on every pointer move while a waypoint is dragged.
@@ -704,15 +719,20 @@ function renderMarkers() {
   markers = new Map();
   const n = state.points.length;
   state.points.forEach((p, i) => {
+    if (viewing && !(showAllStops || i === 0 || i === n - 1 || p.name)) return;
     const selected = p.id === state.selectedId;
     const m = L.marker([p.lat, p.lng], {
       icon: markerIcon(i, n, selected),
-      draggable: true,
+      draggable: !viewing,
+      interactive: !viewing || Boolean(p.name), // viewing, only to show a name
       autoPan: true,
       keyboard: false,
       zIndexOffset: selected ? 1000 : 0,
     });
     if (p.name) m.bindTooltip(p.name, { direction: 'top', offset: [0, -14] });
+    markers.set(p.id, m);
+    markerLayer.addLayer(m);
+    if (viewing) return;
     m.on('click', () => select(p.id, { scroll: true }));
     m.on('contextmenu', (e) => {
       L.DomEvent.preventDefault(e.originalEvent);
@@ -731,8 +751,6 @@ function renderMarkers() {
       renderLive();
     });
     m.on('dragend', endDrag);
-    markers.set(p.id, m);
-    markerLayer.addLayer(m);
   });
   updateMarkerDensity();
 }
@@ -742,13 +760,14 @@ function renderMarkers() {
 // and a dot shows its number again on hover.
 const CROWDED_PX = 30;
 function updateMarkerDensity() {
-  const pts = state.points;
-  const n = pts.length;
-  const at = pts.map((p) => map.latLngToLayerPoint([p.lat, p.lng]));
-  const near = (i, j) => j >= 0 && j < n && at[i].distanceTo(at[j]) < CROWDED_PX;
-  pts.forEach((p, i) => {
-    const dot = markers.get(p.id)?.getElement()?.querySelector('.wp-dot');
-    const compact = i > 0 && i < n - 1 && p.id !== state.selectedId && (near(i, i - 1) || near(i, i + 1));
+  const n = state.points.length;
+  const shown = [...state.points.keys()].filter((i) => markers.has(state.points[i].id)); // all, unless viewing
+  const at = shown.map((i) => map.latLngToLayerPoint([state.points[i].lat, state.points[i].lng]));
+  const near = (k, j) => j >= 0 && j < shown.length && at[k].distanceTo(at[j]) < CROWDED_PX;
+  shown.forEach((i, k) => {
+    const p = state.points[i];
+    const dot = markers.get(p.id).getElement()?.querySelector('.wp-dot');
+    const compact = i > 0 && i < n - 1 && p.id !== state.selectedId && (near(k, k - 1) || near(k, k + 1));
     dot?.classList.toggle('is-compact', compact);
   });
 }
@@ -764,7 +783,7 @@ const midIcon = L.divIcon({ className: 'mid-marker', html: '<div class="mid-dot"
 // Handles halfway along each segment: click one, or drag it, to insert a waypoint there.
 function renderMidpoints() {
   midLayer.clearLayers();
-  if (dragging) return;
+  if (dragging || viewing) return;
   const pts = state.points;
   for (let i = 1; i < pts.length; i++) {
     const length = geom.wpCum[i] - geom.wpCum[i - 1];
@@ -1099,7 +1118,7 @@ function writeHash() {
   const h = buildHash(state);
   if (h === lastHash) return;
   lastHash = h;
-  prefs.set('lastRoute', h); // reopened from the home screen, the app has no URL to restore from
+  if (!viewing) prefs.set('lastRoute', h); // reopened from the home screen, the app has no URL to restore from
   // replaceState, not location.hash: no history entry per edit, and no hashchange event.
   history.replaceState(null, '', `${location.pathname}${location.search}${h ? '#' + h : ''}`);
 }
@@ -1449,11 +1468,12 @@ function syncUnits() {
 for (const b of document.querySelectorAll('[data-units]')) {
   b.addEventListener('click', () => {
     state.units = b.dataset.units;
-    prefs.set('units', state.units);
+    if (!viewing) prefs.set('units', state.units); // viewing, just for this link
     syncUnits();
     renderStats();
     renderListMetrics();
     renderProfile();
+    renderSummary();
     writeHash();
   });
 }
@@ -1514,8 +1534,14 @@ function syncRunSpeed() {
   const shown = imperial ? state.runKmh / MI : state.runKmh;
   if (document.activeElement !== runInput) runInput.value = shown.toFixed(1);
   $('#run-speed-unit').textContent = imperial ? 'mph' : 'km/h';
-  const secs = Math.round(3600 / shown);
-  $('#run-pace').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} /${imperial ? 'mi' : 'km'}`;
+  $('#run-pace').textContent = runPace();
+}
+
+// The running speed as a pace, such as "6:00 /km".
+function runPace() {
+  const imperial = state.units === 'imperial';
+  const secs = Math.round(3600 / (imperial ? state.runKmh / MI : state.runKmh));
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} /${imperial ? 'mi' : 'km'}`;
 }
 
 runInput.addEventListener('input', () => {
@@ -1654,18 +1680,24 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-$('#copy-link').addEventListener('click', async () => {
+// What Copy link, the QR codes and GPX files share: the route on its view-only page (see view mode).
+function shareLink() {
   writeHash();
+  return viewLink(location.href, buildHash(state));
+}
+
+$('#copy-link').addEventListener('click', async () => {
+  const link = shareLink();
   try {
-    await navigator.clipboard.writeText(location.href);
-    toast('Link copied. It holds the whole route.');
+    await navigator.clipboard.writeText(link);
+    toast('Link copied', { description: 'It opens a view of this route, with a button to edit a copy.' });
   } catch {
-    window.prompt('Copy this link:', location.href);
+    window.prompt('Copy this link:', link);
   }
 });
 
 $('#export-gpx').addEventListener('click', async () => {
-  writeHash();
+  const link = shareLink();
   await ensureElevation();
   const ready = elevReady();
   const gpx = routeToGpx({
@@ -1675,7 +1707,7 @@ $('#export-gpx').addEventListener('click', async () => {
     points: state.points,
     elevations: ready ? elev.wp : null,
     type: MODES[state.mode].gpx,
-    link: location.href,
+    link,
   });
   download(new Blob([gpx], { type: 'application/gpx+xml' }), `${fileSlug()}.gpx`);
 });
@@ -1729,7 +1761,7 @@ async function renderExport() {
       layer: state.layer,
       overlays: state.overlays,
       elevation: elevReady() ? elev : null,
-      link: location.href,
+      link: shareLink(),
       stops: geom.wpIndex,
       options,
     });
@@ -1760,7 +1792,6 @@ if (savedExport) {
 if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;
 
 $('#export-image').addEventListener('click', () => {
-  writeHash(); // the QR code holds the current link
   $('#exp-layer').textContent = [LAYERS[state.layer].name, ...state.overlays.map((k) => OVERLAYS[k].name)].join(' + ');
   // Route color and arrows as the map shows them; changeable for this image.
   exportDialog.querySelector(`input[name="exp-color"][value="${routeColor}"]`).checked = true;
@@ -1819,8 +1850,7 @@ function qrBlob() {
 }
 
 $('#show-qr').addEventListener('click', () => {
-  writeHash();
-  const link = location.href;
+  const link = shareLink();
   qrCode = makeQr(link);
   if (!qrCode) {
     toast('This route’s link is too long for a QR code.', { description: 'Copy the link or export a GPX file instead.' });
@@ -1952,6 +1982,7 @@ async function openGpx(file) {
   } catch (err) {
     return toast(`Couldn’t open ${file.name}`, { description: err.message, category: 'error' });
   }
+  if (viewing) startEditing({ quiet: true });
   // Undo history covers waypoints and the title; the toast's Undo also puts back any settings
   // the file changed (mode, and for MapTracer files units, router and map layers).
   const before = { mode: state.mode, units: state.units, runKmh: state.runKmh, engine: state.engine, layer: state.layer, overlays: [...state.overlays] };
@@ -2087,7 +2118,7 @@ function toast(title, { description, action, category = 'info', duration } = {})
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open]')) return;
+  if (viewing || e.target.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (mod && key === 'z') {
@@ -2110,12 +2141,65 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
   renderProfile();
 });
 
+/* ---------- view mode: what a shared link opens ---------- */
+
+// The heading, and the start for directions. Kept up to date in the editor too, though hidden there.
+function renderSummary() {
+  const n = state.points.length;
+  $('#view-title').textContent = state.title || 'Untitled route';
+  const activity = state.mode === 'run' ? `Running at ${runPace()}` : MODES[state.mode].activity;
+  $('#view-sub').textContent = `${numberFormat(0).format(n)} waypoint${n === 1 ? '' : 's'} · ${activity}`;
+  const start = state.points[0];
+  const directions = $('#directions');
+  directions.href = start ? directionsLink(start, state.title ? `Start of ${state.title}` : 'Route start', navigator.userAgent) : '#';
+  directions.target = directions.href.startsWith('http') ? '_blank' : ''; // a geo: link hands over to an app
+  // The waypoints button only when some are hidden.
+  $('#stops-toggle').hidden = state.points.every((p, i) => i === 0 || i === n - 1 || p.name);
+}
+
+function setShowAllStops(on) {
+  showAllStops = on;
+  const b = $('#stops-toggle');
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Show only the start, finish and named waypoints' : 'Show every waypoint';
+  b.setAttribute('aria-label', b.title);
+  renderMarkers();
+}
+$('#stops-toggle').addEventListener('click', () => setShowAllStops(!showAllStops));
+
+// The page as a shared link shows it, or as the editor. Only the markup differs (.viewing hides the
+// editor's controls and shows the view's); the route, its paths and its elevation carry over.
+function setViewing(on) {
+  viewing = on;
+  document.documentElement.classList.toggle('viewing', on);
+  // One filled button: Edit this route while viewing, Copy link in the editor.
+  if (on) $('#copy-link').dataset.variant = 'outline';
+  else $('#copy-link').removeAttribute('data-variant');
+  setDrawing(!on);
+}
+
+// Opens the shared route in the editor, in place: the address loses ?share (without a history
+// entry), and the route becomes this browser's own copy.
+function startEditing({ quiet = false } = {}) {
+  if (!viewing) return;
+  setViewing(false);
+  history.replaceState(null, '', editLink(location.href));
+  lastHash = null; // so writing the address saves the route as the one the installed app reopens
+  render();
+  if (quiet) return;
+  if (matchMedia('(max-width: 820px)').matches) openSidebar(true);
+  toast('Editing your own copy', { description: 'Changes stay in your link. Copy it again to share them.' });
+}
+$('#edit-route').addEventListener('click', () => startEditing());
+
 /* ---------- start ---------- */
 
 for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', ICONS[el.dataset.icon] || '');
 setBaseLayer(state.layer);
 setOverlays(state.overlays);
-setDrawing(true);
+// A shared link without a route has nothing to show: open the editor.
+if (viewing && initialHash.length <= 1) history.replaceState(null, '', editLink(location.href));
+setViewing(viewing && initialHash.length > 1);
 setProfileOpen(prefs.get('profileOpen') !== false);
 syncUnits();
 started = true;
@@ -2127,6 +2211,8 @@ const startHash = initialHash.length > 1 ? initialHash : standalone && prefs.get
 
 if (startHash.length > 1 && applyHash(startHash)) {
   fitRoute(false);
+} else if (viewing) {
+  startEditing({ quiet: true }); // the link couldn't be read: say so (applyHash did) and open the editor
 } else {
   if (startHash.length <= 1) {
     resetHistory();

@@ -24,6 +24,7 @@ const SHELL = [
   './js/profile.js',
   './js/qr.js',
   './js/routing.js',
+  './js/share.js',
   './vendor/basecoat/basecoat.cdn.min.css',
   './vendor/basecoat/basecoat.min.js',
   './vendor/basecoat/dropdown-menu.min.js',

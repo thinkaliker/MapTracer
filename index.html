@@ -17,8 +17,10 @@
     <meta name="apple-mobile-web-app-title" content="MapTracer" />
     <script>
       // Basecoat's dark theme hangs off a .dark class; follow the system setting, before first paint.
+      // A shared link (?share) shows the route to look at, without the editor: set up before first paint too.
       try {
         if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+        if (new URLSearchParams(location.search).has('share')) document.documentElement.classList.add('viewing');
       } catch (_) {}
     </script>
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
@@ -44,14 +46,25 @@
           </svg>
           <span class="brand-name">MapTracer</span>
           <span class="spacer"></span>
-          <button class="btn" data-variant="ghost" data-size="icon-sm" id="install-btn" type="button" data-icon="install" data-tooltip="Install as an app" data-side="bottom" aria-label="Install MapTracer as an app" hidden></button>
-          <button class="btn" data-variant="ghost" data-size="icon-sm" id="settings-btn" type="button" data-icon="settings" data-tooltip="Settings and API keys" data-side="bottom" aria-label="Settings and API keys"></button>
-          <button class="btn" data-variant="ghost" data-size="icon-sm" id="help-btn" type="button" data-icon="help" data-tooltip="How to use" data-side="bottom" data-align="end" aria-label="How to use MapTracer"></button>
-          <button class="btn mobile-only" data-variant="ghost" data-size="icon-sm" id="sidebar-close" type="button" data-icon="x" aria-label="Close panel"></button>
+          <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="install-btn" type="button" data-icon="install" data-tooltip="Install as an app" data-side="bottom" aria-label="Install MapTracer as an app" hidden></button>
+          <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="settings-btn" type="button" data-icon="settings" data-tooltip="Settings and API keys" data-side="bottom" aria-label="Settings and API keys"></button>
+          <button class="btn edit-only" data-variant="ghost" data-size="icon-sm" id="help-btn" type="button" data-icon="help" data-tooltip="How to use" data-side="bottom" data-align="end" aria-label="How to use MapTracer"></button>
+          <button class="btn mobile-only edit-only" data-variant="ghost" data-size="icon-sm" id="sidebar-close" type="button" data-icon="x" aria-label="Close panel"></button>
         </header>
 
         <section class="route-head">
-          <input id="title" class="title-input" type="text" placeholder="Untitled route" maxlength="80" aria-label="Route name" spellcheck="false" autocomplete="off" />
+          <div class="view-head view-only">
+            <img class="view-logo" src="favicon.svg" alt="" width="26" height="26" />
+            <div class="view-heading">
+              <h1 class="view-title" id="view-title"></h1>
+              <p class="view-sub" id="view-sub"></p>
+            </div>
+            <div class="button-group view-units" role="group" aria-label="Units">
+              <button type="button" class="btn" data-size="xs" data-units="metric" aria-label="Kilometers and meters">km</button>
+              <button type="button" class="btn" data-size="xs" data-units="imperial" aria-label="Miles and feet">mi</button>
+            </div>
+          </div>
+          <input id="title" class="title-input edit-only" type="text" placeholder="Untitled route" maxlength="80" aria-label="Route name" spellcheck="false" autocomplete="off" />
           <dl class="stats">
             <div class="stat"><dt>Distance</dt><dd id="stat-dist">0.00<small>km</small></dd></div>
             <div class="stat"><dt title="Moving time, without stops">Time</dt><dd id="stat-time">—</dd></div>
@@ -59,14 +72,14 @@
             <div class="stat"><dt>Descent</dt><dd id="stat-down">—</dd></div>
           </dl>
 
-          <div class="button-group modes" role="group" aria-label="Mode of transport" id="mode-group">
+          <div class="button-group modes edit-only" role="group" aria-label="Mode of transport" id="mode-group">
               <button type="button" class="btn" data-size="sm" data-mode="walk" data-icon="walk" data-tooltip="Sidewalks and footpaths · about 5 km/h" data-side="bottom" data-align="start">Walk</button>
               <button type="button" class="btn" data-size="sm" data-mode="run" data-icon="run" data-tooltip="Walking paths, at your speed" data-side="bottom">Run</button>
               <button type="button" class="btn" data-size="sm" data-mode="bike" data-icon="bike" data-tooltip="Cycleways and quiet roads · about 22 km/h" data-side="bottom">Bike</button>
               <button type="button" class="btn" data-size="sm" data-mode="car" data-icon="car" data-tooltip="Roads, one-way rules · road speeds" data-side="bottom" data-align="end">Car</button>
           </div>
 
-          <div class="field run-speed" role="group" data-orientation="horizontal" id="run-speed-field" hidden>
+          <div class="field run-speed edit-only" role="group" data-orientation="horizontal" id="run-speed-field" hidden>
             <label for="run-speed">Running speed</label>
             <div class="speed-input">
               <input class="input" type="number" id="run-speed" min="3" max="30" step="0.1" inputmode="decimal" />
@@ -75,7 +88,7 @@
             <span class="pace" id="run-pace"></span>
           </div>
 
-          <div class="row">
+          <div class="row edit-only">
             <div class="field follow" role="group" data-orientation="horizontal">
               <input type="checkbox" id="follow-toggle" role="switch" class="input" />
               <label for="follow-toggle">Follow paths <span class="follow-note" id="follow-note"></span></label>
@@ -87,7 +100,12 @@
           </div>
         </section>
 
-        <div class="toolbar" role="toolbar" aria-label="Route tools">
+        <div class="view-actions view-only">
+          <button class="btn" id="edit-route" type="button" data-icon="pencil">Edit this route</button>
+          <a class="btn" data-variant="outline" id="directions" data-icon="navigation" href="#" rel="noopener" aria-label="Directions to the start of the route, in your maps app"><span class="long">Directions to start</span><span class="short">Directions</span></a>
+        </div>
+
+        <div class="toolbar edit-only" role="toolbar" aria-label="Route tools">
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="undo" type="button" data-icon="undo" data-tooltip="Undo (Ctrl+Z)" data-side="bottom" data-align="start" aria-label="Undo"></button>
           <button class="btn" data-variant="ghost" data-size="icon-sm" id="redo" type="button" data-icon="redo" data-tooltip="Redo (Ctrl+Shift+Z)" data-side="bottom" aria-label="Redo"></button>
           <span class="sep" aria-hidden="true"></span>
@@ -104,12 +122,12 @@
           </div>
         </div>
 
-        <div class="list-head">
+        <div class="list-head edit-only">
           <h2>Waypoints <span class="badge" data-variant="secondary" id="wp-count">0</span></h2>
           <button class="btn" data-variant="ghost" data-size="sm" id="clear" type="button">Clear</button>
         </div>
-        <ol class="waypoints" id="waypoints"></ol>
-        <div class="empty" id="empty">
+        <ol class="waypoints edit-only" id="waypoints"></ol>
+        <div class="empty edit-only" id="empty">
           <svg viewBox="0 0 120 64" aria-hidden="true">
             <polyline points="10,52 42,18 74,40 110,12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 5" stroke-linejoin="round" />
             <circle cx="10" cy="52" r="6" />
@@ -288,7 +306,8 @@
 
           <h3>Share and export</h3>
           <ul>
-            <li>The page address holds the whole route. <strong>Copy link</strong> to share it. Nothing is uploaded or stored anywhere.</li>
+            <li><strong>Copy link</strong> to share the route. The link holds the whole route, so nothing is uploaded or stored anywhere.</li>
+            <li>A shared link opens the route to view, with its stats, profile and directions to the start. <strong>Edit this route</strong> there opens your own copy in the editor.</li>
             <li><strong>QR code</strong>, next to Image, shows the link as a code to scan with a phone.</li>
             <li><strong>Image</strong> saves a picture of the route. <strong>GPX</strong> saves it for GPS devices and apps.</li>
             <li><strong>Open a GPX file</strong> with the upload button, or drop one on the page, to edit it.</li>

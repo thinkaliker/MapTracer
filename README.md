@@ -36,6 +36,13 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   inverted with their hues kept, so parks stay green and water blue) or follow the system setting.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it, or show
   it as a QR code (with the MapTracer logo and name in the middle) to open it on a phone.
+- **Shared links open a view of the route**: Copy link, the QR codes and the link saved in a GPX
+  file add `?share`, which opens the map, stats and elevation profile with editing off. The map
+  pans and zooms, the start, finish and named waypoints are marked (a map button shows the rest),
+  km/mi switches for that link only, and **Directions to start** opens Apple Maps on Apple devices,
+  the default maps app on Android (a `geo:` link) or Google Maps elsewhere. **Edit this route**
+  turns the page into the editor in place, keeping the paths and elevation already loaded. Viewing
+  changes none of the viewer's own settings, nor the route the installed app reopens.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, on light or
   dark tiles, with Normal, Large or Larger text (Larger enlarges the panel and the map's labels and
@@ -56,6 +63,7 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 
 There is no server or account of its own, and no API key is needed. The site is static files,
 and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
+A shared link's `?share` (before the `#`) only tells the page to open the route view-only.
 
 Everything, including waypoints, which segments follow paths, names, title and settings, is
 bit-packed into one code written in the URL-safe base64 alphabet (`A–Z a–z 0–9 - _`). For example:
