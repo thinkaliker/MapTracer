@@ -141,11 +141,14 @@ Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus 
 and dropdown menu scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
 (its ES module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
 styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
-GitHub Pages serves the `main` branch root at maptracer.app: the `CNAME` file sets the domain,
-and its DNS (at Cloudflare, "DNS only") points the apex at GitHub Pages' A and AAAA addresses, with
-`www` a CNAME to `thinkaliker.github.io`. Old `thinkaliker.github.io/MapTracer/` links redirect
-there, route and all, since the route is in the fragment.
-The service worker (`sw.js`) is network-first, so deploys need no version bump; if you add a file
+Cloudflare Pages serves the `main` branch root at maptracer.app (no build command, output
+directory `/`), with a redirect rule sending `www` to the apex. GitHub Pages serves the same branch
+at `thinkaliker.github.io/MapTracer/`, where a banner at the top of the panel points to
+maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
+saved routes and settings; the banner says to move routes with Export all and Import. Both
+update on every push to `main`.
+The service worker (`sw.js`) is network-first and checks each file with the server, so deploys
+need no version bump whatever cache lifetime the host sets; if you add a file
 the app needs offline, add it to its `SHELL` list (the tests check every entry exists).
 
 ## Credits

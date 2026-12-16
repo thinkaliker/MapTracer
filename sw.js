@@ -2,7 +2,9 @@
 //
 // Network first: online, every load gets the latest files (and refreshes the copies kept here);
 // offline, or when the network takes more than a few seconds, the kept copies answer instead.
-// So a new deploy needs no version bump. Map tiles, elevation, routing and search requests go to
+// So a new deploy needs no version bump. Each file is checked with the server even if the
+// browser's HTTP cache holds it (a cheap 304 when unchanged), so a deploy's page and scripts
+// always arrive together, whatever cache lifetime the host gives them. Map tiles, elevation, routing and search requests go to
 // their servers untouched: the browser's HTTP cache handles tiles, as their usage policies ask.
 
 const CACHE = 'maptracer-shell-v1';
@@ -65,7 +67,8 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
 
-  const network = fetch(req);
+  // A navigation can't be re-made with options; pages are served uncached anyway.
+  const network = req.mode === 'navigate' ? fetch(req) : fetch(req, { cache: 'no-cache' });
   // Refresh the kept copy in the background (the clone is taken before the page reads the body).
   event.waitUntil(
     network

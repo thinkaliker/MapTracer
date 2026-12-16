@@ -1143,6 +1143,7 @@ function writeHash() {
   // replaceState, not location.hash: no history entry per edit, and no hashchange event. The
   // entry's state (which saved route it is) stays.
   history.replaceState(history.state, '', `${location.pathname}${location.search}${h ? '#' + h : ''}`);
+  syncMovedBanner();
 }
 
 function writeHashSoon() {
@@ -2486,6 +2487,21 @@ $('#routes-file').addEventListener('change', async (e) => {
   else if (!added) toast('Those routes are all saved already.');
   else toast(`Imported ${added} route${added === 1 ? '' : 's'}`, { description: added < entries.length ? `${entries.length - added} were saved already.` : undefined });
 });
+
+/* ---------- the main address ---------- */
+
+// MapTracer lives at maptracer.app. Another copy (the GitHub Pages one) says so at the top of the
+// panel, with a link that opens the same route there. Browsers keep storage per address, so its
+// saved routes don't follow on their own; the note says how to bring them.
+const MAIN_ORIGIN = 'https://maptracer.app';
+const onMainSite = /^((www\.)?maptracer\.app|localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+function syncMovedBanner() {
+  if (onMainSite) return;
+  $('#moved-banner').hidden = false;
+  $('#moved-link').href = `${MAIN_ORIGIN}/${location.search}${location.hash}`;
+  $('#moved-note').hidden = library.list().length === 0;
+}
+syncMovedBanner();
 
 /* ---------- view mode: what a shared link opens ---------- */
 
