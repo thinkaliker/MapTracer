@@ -196,6 +196,13 @@
               </div>
             </fieldset>
             <fieldset class="fieldset">
+              <legend>Tiles</legend>
+              <div role="radiogroup" aria-label="Tiles" class="choices inline">
+                <label><input type="radio" class="input" name="exp-tiles" value="light" checked /> Light</label>
+                <label><input type="radio" class="input" name="exp-tiles" value="dark" /> Dark</label>
+              </div>
+            </fieldset>
+            <fieldset class="fieldset">
               <legend>Route color</legend>
               <div role="radiogroup" aria-label="Route color" class="choices">
                 <label><input type="radio" class="input" name="exp-color" value="" checked /> Plain</label>
@@ -254,6 +261,7 @@
           <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
           <li><strong>Follow paths</strong> makes segments follow OpenStreetMap ways for the chosen mode instead of running straight. The small segment badge under each waypoint (straight line or winding path) switches just that segment, for example to cut across a field. A segment whose path would be a big detour starts out straight: that usually means a crossing or path is missing from the map. Click its badge to follow paths anyway.</li>
           <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
+          <li><strong>Tiles</strong>, at the foot of the layer list (top right of the map), switches the map between light and dark, or follows your system's setting. Satellite imagery stays as it is.</li>
           <li><strong>Display</strong>, above the profile, can color the route by elevation (blue at its lowest point, through green, to red at its highest) or by distance (blue at the start to red at the finish), and add direction arrows, which help where the route doubles back on itself.</li>
           <li><strong>Open a GPX file</strong> with the upload button, or drop it on the page, to edit it. A recorded track is simplified to as few waypoints as keep within a few meters of it; a file exported from MapTracer reopens exactly as it was.</li>
           <li><kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> undoes, <kbd class="kbd">Shift</kbd> + <kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> redoes, <kbd class="kbd">Delete</kbd> removes the selected waypoint.</li>
@@ -276,7 +284,7 @@
         <p>
           The page address always contains the whole route: waypoints, names, title, units and map layer. Bookmark it or send it to someone and
           they'll see exactly what you drew. It's kept after the <code>#</code>, which browsers never send to a server, so nothing is uploaded or
-          stored anywhere. The QR code button, next to Image, shows that address as a QR code to open on a phone, and the image export can include it too.
+          stored anywhere. The QR code button, next to Image, shows that address as a QR code to open on a phone, and the image export can include it too. Images have their own choice of light or dark tiles, separate from the map's.
         </p>
         <h3>Data</h3>
         <p>

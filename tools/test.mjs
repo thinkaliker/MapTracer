@@ -476,16 +476,19 @@ test('direction arrows: in each half of each leg, clear of markers, pointing alo
   for (const x of back) assert.ok(out.every((o) => Math.abs(o - x) >= 30));
 });
 
-test('QR codes: H with a logo for short links, Q for long, none past the limit', () => {
+test('QR codes: H with a badge for short links, Q for long, none past the limit', () => {
   const link = (n) => 'https://maptracer.app/#' + 'x'.repeat(n);
+  // The badge is centered on whole modules, about the logo's width (so a little taller than wide),
+  // and covers a share of the code that its error correction comfortably restores.
+  const badgeOk = ({ size, badge: { w, h } }, most) =>
+    w % 2 === 1 && h % 2 === 1 && (size - w) % 2 === 0 && h > w && h < 1.4 * w && (w * h) / size ** 2 <= most;
   const short = makeQr(link(30));
   assert.equal(short.ecl, 'H');
-  assert.ok(short.logo > 0 && short.logo % 2 === 1 && (short.size - short.logo) % 2 === 0);
-  assert.ok(short.logo / short.size <= 0.25);
+  assert.ok(badgeOk(short, 0.11));
   const long = makeQr(link(700));
   assert.equal(long.ecl, 'Q');
-  assert.ok(long.logo > 0 && long.logo / long.size <= 0.2);
-  assert.equal(makeQr(link(2000)).logo, 0); // M or L: no room for a logo
+  assert.ok(badgeOk(long, 0.07));
+  assert.equal(makeQr(link(2000)).badge, null); // M or L: no room for a badge
   assert.equal(makeQr(link(3000)), null);
   assert.equal(typeof short.dark(0, 0), 'boolean');
   assert.equal(short.dark(0, 0), true); // a finder pattern's corner

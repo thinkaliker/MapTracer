@@ -1,7 +1,7 @@
 // Renders the route as a shareable picture: map tiles, the route, and a panel with the title,
 // stats and elevation profile. Everything is drawn on a canvas in the browser.
 
-import { LAYERS, OVERLAYS, tileUrl } from './layers.js';
+import { DARK_TILES, LAYERS, OVERLAYS, darkable, tileUrl } from './layers.js';
 import {
   arrowSpots,
   clamp,
@@ -16,7 +16,7 @@ import {
 } from './geo.js';
 import { durationParts } from './pace.js';
 import { FONT, drawProfile, heightColor } from './profile.js';
-import { drawQr, makeQr, roundedRect } from './qr.js';
+import { BADGE_TEXT, drawLogo, drawQr, makeQr, roundedRect } from './qr.js';
 
 export const EXPORT_SIZES = {
   landscape: { w: 1600, h: 1000, label: 'Landscape' },
@@ -25,26 +25,58 @@ export const EXPORT_SIZES = {
   story: { w: 1080, h: 1920, label: 'Story' },
 };
 
-// The image is always light: it sits on light map tiles and is viewed out of context.
+// Route and marker colors, the same on light and dark tiles.
 const C = {
   route: '#d6246e',
   start: '#1f9d55',
   end: '#1c2127',
   ink: '#1c2127',
-  muted: '#6b7178',
-  panel: '#ffffff',
-  rule: '#e6e1d6',
-  mapBg: '#e9e6df',
 };
-const PROFILE_COLORS = {
-  line: C.route,
-  fillTop: 'rgba(214, 36, 110, 0.28)',
-  fillBottom: 'rgba(214, 36, 110, 0.04)',
-  grid: '#ece8df',
-  text: '#7a8087',
-  mark: '#9aa0a6',
-  hover: C.ink,
-  bg: C.panel,
+
+// The panel, credits and watermark follow the tiles (the export's own choice, not the page's).
+const THEMES = {
+  light: {
+    ink: '#1c2127',
+    muted: '#6b7178',
+    panel: '#ffffff',
+    rule: '#e6e1d6',
+    mapBg: '#e9e6df',
+    soften: 'rgba(255, 255, 255, 0.35)',
+    creditBg: 'rgba(255, 255, 255, 0.82)',
+    creditInk: '#41464c',
+    markBg: 'rgba(255, 255, 255, 0.72)',
+    profile: {
+      line: C.route,
+      fillTop: 'rgba(214, 36, 110, 0.28)',
+      fillBottom: 'rgba(214, 36, 110, 0.04)',
+      grid: '#ece8df',
+      text: '#7a8087',
+      mark: '#9aa0a6',
+      hover: '#1c2127',
+      bg: '#ffffff',
+    },
+  },
+  dark: {
+    ink: '#f1f2f4',
+    muted: '#9aa0a6',
+    panel: '#131518',
+    rule: '#2a2d33',
+    mapBg: '#191b1f',
+    soften: 'rgba(19, 21, 24, 0.35)',
+    creditBg: 'rgba(19, 21, 24, 0.72)',
+    creditInk: '#c9cdd2',
+    markBg: 'rgba(19, 21, 24, 0.6)',
+    profile: {
+      line: '#e8558f',
+      fillTop: 'rgba(232, 85, 143, 0.3)',
+      fillBottom: 'rgba(232, 85, 143, 0.05)',
+      grid: '#2a2d33',
+      text: '#9aa0a6',
+      mark: '#7a8087',
+      hover: '#f1f2f4',
+      bg: '#131518',
+    },
+  },
 };
 
 const mod = (a, n) => ((a % n) + n) % n;
@@ -223,8 +255,8 @@ function drawRoute(ctx, line, points, stops, view, s, numbers, runs, arrowColor)
 }
 
 // Where the QR card covers none of the route, or the least of it (a waypoint counts for much more
-// than a stretch of line): top right, top left, bottom left, or bottom right above the credits, in
-// that order of preference. `reach` allows for the markers' size.
+// than a stretch of line): top right, bottom left, or bottom right above the credits, in that order
+// of preference (the watermark has the top left). `reach` allows for the markers' size.
 function cardCorner({ side, margin: m }, line, points, view, W, H, s) {
   const reach = 16 * s;
   const samples = [];
@@ -238,7 +270,7 @@ function cardCorner({ side, margin: m }, line, points, view, W, H, s) {
     prev = cur;
   }
   const marks = points.map((p) => toCanvas(view, p));
-  const corners = [[W - m - side, m], [m, m], [m, H - m - side], [W - m - side, H - m - side - Math.round(26 * s)]];
+  const corners = [[W - m - side, m], [m, H - m - side], [W - m - side, H - m - side - Math.round(26 * s)]];
   let best = null;
   for (const [x, y] of corners) {
     const inside = ([sx, sy]) => sx > x - reach && sx < x + side + reach && sy > y - reach && sy < y + side + reach;
@@ -256,39 +288,75 @@ function fitText(ctx, text, maxW) {
   return t + '…';
 }
 
-function drawCredits(ctx, credits, W, mapH, s) {
+// Dark tiles: the page's CSS filter where the canvas supports filters, or the same arithmetic on
+// the pixels (invert, turn the hue back round, then soften) where it doesn't.
+function darkenPixels(ctx, W, H) {
+  const img = ctx.getImageData(0, 0, W, H);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = 255 - d[i];
+    const g = 255 - d[i + 1];
+    const b = 255 - d[i + 2];
+    const rot = [-0.574 * r + 1.43 * g + 0.144 * b, 0.426 * r + 0.43 * g + 0.144 * b, 0.426 * r + 1.43 * g - 0.856 * b];
+    for (let k = 0; k < 3; k++) d[i + k] = ((rot[k] * 0.95) / 255 - 0.5) * 0.9 * 255 + 127.5;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// The logo and "MapTracer.app" on a translucent tab in the top left corner of the map.
+function drawWatermark(ctx, s, theme) {
+  const m = Math.round(18 * s);
+  const padX = 10 * s;
+  const padY = 8 * s;
+  const logo = 26 * s;
+  const gap = 8 * s;
+  ctx.font = `600 ${17 * s}px ${FONT}`;
+  const tw = ctx.measureText(BADGE_TEXT).width;
+  const w = padX + logo + gap + tw + padX;
+  const h = padY + logo + padY;
+  roundedRect(ctx, m, m, w, h, 10 * s);
+  ctx.fillStyle = theme.markBg;
+  ctx.fill();
+  drawLogo(ctx, m + padX, m + padY, logo);
+  ctx.fillStyle = theme.ink;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(BADGE_TEXT, m + padX + logo + gap, m + h / 2 + 0.5 * s);
+}
+
+function drawCredits(ctx, credits, W, mapH, s, theme) {
   let size = 12 * s;
   ctx.font = `${size}px ${FONT}`;
   while (ctx.measureText(credits).width > W - 24 * s && size > 8) ctx.font = `${(size -= 0.5)}px ${FONT}`;
   const tw = ctx.measureText(credits).width;
   const padX = 7 * s;
   const boxH = size + 8 * s;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.fillStyle = theme.creditBg;
   ctx.fillRect(W - tw - 2 * padX, mapH - boxH, tw + 2 * padX, boxH);
-  ctx.fillStyle = '#41464c';
+  ctx.fillStyle = theme.creditInk;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillText(credits, W - padX, mapH - boxH / 2);
 }
 
-function drawStats(ctx, box, s, info) {
+function drawStats(ctx, box, s, info, theme) {
   const { title, count, activity, stats } = info;
   let y = box.y;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  ctx.fillStyle = C.ink;
+  ctx.fillStyle = theme.ink;
   ctx.font = `700 ${36 * s}px ${FONT}`;
   ctx.fillText(fitText(ctx, title, box.w), box.x, y);
   y += 46 * s;
-  ctx.fillStyle = C.muted;
+  ctx.fillStyle = theme.muted;
   ctx.font = `${15 * s}px ${FONT}`;
-  ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · ${activity} · drawn with MapTracer`, box.x, y);
+  ctx.fillText(`${count} waypoint${count === 1 ? '' : 's'} · ${activity}`, box.x, y);
   y += 38 * s;
 
   const colW = box.w / stats.length;
   stats.forEach(({ label, value, unit }, i) => {
     const x = box.x + i * colW;
-    ctx.fillStyle = C.muted;
+    ctx.fillStyle = theme.muted;
     ctx.font = `600 ${12.5 * s}px ${FONT}`;
     ctx.fillText(label.toUpperCase(), x, y);
     let vs = 30 * s;
@@ -300,13 +368,13 @@ function drawStats(ctx, box, s, info) {
       return vw + 4 * s + ctx.measureText(unit).width;
     };
     while (measure() > colW - 12 * s && vs > 14 * s) vs -= 1;
-    ctx.fillStyle = C.ink;
+    ctx.fillStyle = theme.ink;
     ctx.font = `700 ${vs}px ${FONT}`;
     ctx.textBaseline = 'alphabetic';
     const base = y + 20 * s + vs;
     ctx.fillText(value, x, base);
     const vw = ctx.measureText(value).width;
-    ctx.fillStyle = C.muted;
+    ctx.fillStyle = theme.muted;
     ctx.font = `600 ${us}px ${FONT}`;
     ctx.fillText(unit, x + vw + 4 * s, base);
     ctx.textBaseline = 'top';
@@ -320,8 +388,8 @@ const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
  * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
  * `stops` are the waypoints' indexes in `line`; `credits` lists any routing services used; `link` is
  * the route's address, for the QR code.
- * options: { size, framing, stats, profile, numbers, soften, color ('', 'elevation' or 'distance'),
- * arrows, qr }
+ * options: { size, framing, tiles ('light' or 'dark'), stats, profile, numbers, soften, color ('',
+ * 'elevation' or 'distance'), arrows, qr }
  */
 export async function renderRouteImage(canvas, opts) {
   const { line, points, stops, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], link, options } = opts;
@@ -331,6 +399,8 @@ export async function renderRouteImage(canvas, opts) {
   const ctx = canvas.getContext('2d');
   const s = Math.min(W, H) / 1000;
   const pad = Math.round(40 * s);
+  const dark = options.tiles === 'dark';
+  const theme = THEMES[dark ? 'dark' : 'light'];
 
   const hasProfile = options.profile && elevation?.samples?.some((x) => x.e != null);
   const wide = W / H > 1.3;
@@ -356,11 +426,15 @@ export async function renderRouteImage(canvas, opts) {
 
   // The QR code goes at the right of the panel, or on the map when there's no panel. Whole pixels
   // per module keep it sharp (and readable by more scanners); about 3 or more reads well off a screen.
+  // Except on the white panel, it sits on a white card with its own quiet zone (3 modules: the
+  // card's edge adds the rest).
   const qr = options.qr && link ? makeQr(link) : null;
   let qrBox = null;
   if (qr) {
-    const module = Math.max(2, Math.round(clamp((170 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
-    const side = module * qr.size;
+    const module = Math.max(2, Math.round(clamp((210 * s) / qr.size, 3.4 * s, (0.3 * Math.min(W, H)) / qr.size)));
+    const card = dark || !bandH;
+    const side = module * (qr.size + (card ? 6 : 0));
+    const quiet = card ? 3 : 0;
     if (bandH) {
       bandH = Math.max(bandH, Math.round(side + 1.5 * pad));
       const room = side + pad;
@@ -368,30 +442,49 @@ export async function renderRouteImage(canvas, opts) {
       else if (profileBox && !statsBox) profileBox.h = bandH - 2 * pad;
       if (profileBox) profileBox.w -= room;
       if (statsBox && !(profileBox && !profileBox.below)) statsBox.w -= room;
-      qrBox = { x: W - pad - side, y: H - bandH + Math.round((bandH - side) / 2), side, quiet: 0 };
+      qrBox = { x: W - pad - side, y: H - bandH + Math.round((bandH - side) / 2), side, quiet, card };
     } else {
-      // On a white card with its own quiet zone (3 modules: the card's edge adds the rest), in a
-      // corner of the map chosen once the route's place on it is known.
-      qrBox = { side: side + 6 * module, margin: Math.round(20 * s), quiet: 3, card: true };
+      // In a corner of the map chosen once the route's place on it is known.
+      qrBox = { side, margin: Math.round(20 * s), quiet, card, onMap: true };
     }
   }
+  const drawQrBox = () => {
+    if (qrBox.card) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+      ctx.shadowBlur = 10 * s;
+      ctx.shadowOffsetY = 2 * s;
+      roundedRect(ctx, qrBox.x, qrBox.y, qrBox.side, qrBox.side, 10 * s);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+    }
+    drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: qrBox.quiet, light: null });
+  };
   const mapH = H - bandH;
 
-  // Map.
-  ctx.fillStyle = C.mapBg;
+  // Map: the base layer (darkened for dark tiles, unless it's imagery), then any trail overlays.
+  ctx.fillStyle = theme.mapBg;
   ctx.fillRect(0, 0, W, mapH);
   const view = fitView(line, W, mapH, options.framing, Math.round(22 * s));
-  if (qrBox?.card) Object.assign(qrBox, cardCorner(qrBox, line, points, view, W, mapH, s));
+  if (qrBox?.onMap) Object.assign(qrBox, cardCorner(qrBox, line, points, view, W, mapH, s));
   const defs = [LAYERS[layer], ...overlays.map((k) => OVERLAYS[k])].filter(Boolean);
   const tileSets = await Promise.all(defs.map((def) => loadTiles(def, view, W, mapH)));
+  const darken = dark && darkable(layer);
+  const canFilter = typeof ctx.filter === 'string';
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, W, mapH);
   ctx.clip();
   ctx.imageSmoothingQuality = 'high';
-  for (const tiles of tileSets) for (const t of tiles) if (t.img) ctx.drawImage(t.img, t.x0, t.y0, t.w, t.h);
+  tileSets.forEach((tiles, i) => {
+    if (i === 0 && darken && canFilter) ctx.filter = DARK_TILES;
+    for (const t of tiles) if (t.img) ctx.drawImage(t.img, t.x0, t.y0, t.w, t.h);
+    ctx.filter = 'none';
+    if (i === 0 && darken && !canFilter) darkenPixels(ctx, W, mapH);
+  });
   if (options.soften) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillStyle = theme.soften;
     ctx.fillRect(0, 0, W, mapH);
   }
   const byElevation = options.color === 'elevation' && elevation?.samples?.length > 1 && elevation.max != null;
@@ -413,27 +506,17 @@ export async function renderRouteImage(canvas, opts) {
         ? (d) => heightColor(total > 0 ? d / total : 0)
         : () => C.route;
   drawRoute(ctx, line, points, stops, view, s, options.numbers, runs, arrowColor);
+  drawWatermark(ctx, s, theme);
   ctx.restore();
-  drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s);
-
-  if (qrBox?.card) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
-    ctx.shadowBlur = 10 * s;
-    ctx.shadowOffsetY = 2 * s;
-    roundedRect(ctx, qrBox.x, qrBox.y, qrBox.side, qrBox.side, 10 * s);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.restore();
-    drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: qrBox.quiet, light: null });
-  }
+  drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s, theme);
+  if (qrBox?.onMap) drawQrBox();
 
   if (!bandH) return canvas;
 
   // Panel.
-  ctx.fillStyle = C.panel;
+  ctx.fillStyle = theme.panel;
   ctx.fillRect(0, mapH, W, bandH);
-  ctx.fillStyle = C.rule;
+  ctx.fillStyle = theme.rule;
   ctx.fillRect(0, mapH, W, Math.max(1, s));
 
   if (statsBox) {
@@ -446,7 +529,7 @@ export async function renderRouteImage(canvas, opts) {
       const elev = (m) => ({ value: numberFormat(0).format(m * u.elevPerM), unit: u.elev });
       stats.push({ label: 'Ascent', ...elev(elevation.up) }, { label: 'Descent', ...elev(elevation.down) });
     }
-    drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, activity, stats });
+    drawStats(ctx, { ...statsBox, y: mapH + pad }, s, { title: title || 'Untitled route', count: points.length, activity, stats }, theme);
   }
   if (profileBox) {
     const y = profileBox.below ? mapH + pad + STATS_H * s + 0.6 * pad : mapH + pad - 4 * s;
@@ -458,11 +541,11 @@ export async function renderRouteImage(canvas, opts) {
       samples: elevation.samples,
       marks: elevation.marks,
       units,
-      colors: PROFILE_COLORS,
+      colors: theme.profile,
       scale: 1.3 * s,
       colorBy: options.color || null,
     });
   }
-  if (qrBox && !qrBox.card) drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: 0, light: null });
+  if (qrBox && !qrBox.onMap) drawQrBox();
   return canvas;
 }

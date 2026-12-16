@@ -813,6 +813,28 @@ body {
   border-top: 1px solid var(--border) !important;
 }
 
+.tiles-theme {
+  display: block; /* not Basecoat's spaced-out radio group grid */
+}
+
+.tiles-theme-title {
+  padding: 2px 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* Dark tiles (DARK_TILES in js/layers.js), on drawn base layers only. */
+.leaflet-container.tiles-dark {
+  background: #191b1f;
+}
+
+.tiles-dark .darkable-tiles {
+  filter: var(--mt-dark-tiles);
+}
+
 .mt-search {
   position: relative;
   width: 280px;
@@ -1155,6 +1177,11 @@ body {
   gap: 8px;
   padding: 4px 0;
   cursor: pointer;
+}
+
+.choices.inline {
+  flex-direction: row;
+  gap: 20px;
 }
 
 .choices small {

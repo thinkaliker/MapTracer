@@ -63,6 +63,12 @@ export const OVERLAYS = {
 
 export const DEFAULT_LAYER = 'osm';
 
+// Dark tiles: any drawn map style, inverted with its hues turned back round (so parks stay green
+// and water blue), then softened a little. Imagery is left as it is, as are the trail overlays,
+// whose colors mean something. The page applies this as a CSS filter; the image export draws with it.
+export const DARK_TILES = 'invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9)';
+export const darkable = (layer) => layer !== 'sat';
+
 export function tileUrl(def, z, x, y) {
   const subs = def.subdomains || '';
   return def.url

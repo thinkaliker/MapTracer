@@ -32,13 +32,15 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   arrows, which tell overlapping or out-and-back stretches apart. Each half of each leg gets its
   own arrows, so none hides under a waypoint or midpoint handle.
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
-  optional Waymarked Trails hiking and cycling overlays.
+  optional Waymarked Trails hiking and cycling overlays. Tiles can be light, dark (the drawn styles
+  inverted with their hues kept, so parks stay green and water blue) or follow the system setting.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it, or show
-  it as a QR code (with the MapTracer logo in the middle) to open it on a phone.
+  it as a QR code (with the MapTracer logo and name in the middle) to open it on a phone.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
-  profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, optionally
-  colored by elevation or distance, with direction arrows, and with the link's QR code; or a GPX
-  track for Garmin, Strava, Komoot and the like.
+  profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, on light or
+  dark tiles, optionally colored by elevation or distance, with direction arrows, and with the
+  link's QR code, plus a small MapTracer.app mark in the corner; or a GPX track for Garmin, Strava,
+  Komoot and the like.
 - **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
   installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
   to the fewest waypoints that stay within a few meters of it, 2 m at first and looser only to

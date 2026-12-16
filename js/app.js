@@ -23,7 +23,7 @@ import { buildHash, encodePoints, parseHash } from './codec.js';
 import { computeProfile } from './elevation.js';
 import { drawProfile, heightColor } from './profile.js';
 import { drawQr, makeQr } from './qr.js';
-import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
+import { DARK_TILES, DEFAULT_LAYER, LAYERS, OVERLAYS, darkable } from './layers.js';
 import { ARROW_PATH, ARROW_SPACING, EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
 import { parseGpx, prepareImport, routeToGpx } from './gpx.js';
 import { ICONS } from './icons.js';
@@ -147,26 +147,61 @@ const hoverPane = map.createPane('hover');
 hoverPane.style.zIndex = 650;
 hoverPane.style.pointerEvents = 'none';
 
-const tileLayer = (def) =>
+const tileLayer = (def, className = '') =>
   L.tileLayer(def.url, {
     attribution: def.attribution,
     subdomains: def.subdomains || 'abc',
     maxNativeZoom: def.maxNativeZoom,
     maxZoom: 19,
     crossOrigin: true, // same CORS mode as the image export, so it can reuse cached tiles
+    className,
   });
-const baseLayers = Object.fromEntries(Object.entries(LAYERS).map(([k, d]) => [k, tileLayer(d)]));
+// Base layers that dark tiles apply to carry the class the filter targets.
+const baseLayers = Object.fromEntries(Object.entries(LAYERS).map(([k, d]) => [k, tileLayer(d, darkable(k) ? 'darkable-tiles' : '')]));
 const overlayLayers = Object.fromEntries(Object.entries(OVERLAYS).map(([k, d]) => [k, tileLayer(d)]));
 let applyingHash = false;
 let hideSearchResults = () => {}; // replaced once the search control exists
 
-L.control
+const layersControl = L.control
   .layers(
     Object.fromEntries(Object.entries(LAYERS).map(([k, d]) => [d.name, baseLayers[k]])),
     Object.fromEntries(Object.entries(OVERLAYS).map(([k, d]) => [d.name, overlayLayers[k]])),
     { position: 'topright' },
   )
   .addTo(map);
+
+// Light or dark tiles, or as the system is set, chosen at the foot of the layer list. A viewing
+// preference: kept in this browser, not in the link.
+const TILE_THEMES = { light: 'Light', dark: 'Dark', system: 'Match system' };
+let tileTheme = TILE_THEMES[prefs.get('tiles')] ? prefs.get('tiles') : 'light';
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+document.documentElement.style.setProperty('--mt-dark-tiles', DARK_TILES);
+
+function applyTileTheme() {
+  const dark = tileTheme === 'dark' || (tileTheme === 'system' && systemDark.matches);
+  map.getContainer().classList.toggle('tiles-dark', dark);
+}
+
+{
+  const list = layersControl.getContainer().querySelector('.leaflet-control-layers-list');
+  list.insertAdjacentHTML(
+    'beforeend',
+    `<div class="leaflet-control-layers-separator"></div>
+    <div class="tiles-theme" role="radiogroup" aria-label="Tiles">
+      <div class="tiles-theme-title">Tiles</div>
+      ${Object.entries(TILE_THEMES)
+        .map(([k, label]) => `<label><span><input type="radio" class="leaflet-control-layers-selector" name="tiles-theme" value="${k}"${k === tileTheme ? ' checked' : ''}><span> ${label}</span></span></label>`)
+        .join('')}
+    </div>`,
+  );
+  list.querySelector('.tiles-theme').addEventListener('change', (e) => {
+    tileTheme = e.target.value;
+    prefs.set('tiles', tileTheme);
+    applyTileTheme();
+  });
+  systemDark.addEventListener('change', applyTileTheme);
+  applyTileTheme();
+}
 
 function setBaseLayer(key) {
   if (!baseLayers[key]) key = DEFAULT_LAYER;
@@ -1657,6 +1692,7 @@ function exportOptions() {
     profile: $('#exp-profile').checked,
     numbers: $('#exp-numbers').checked,
     soften: $('#exp-soften').checked,
+    tiles: exportDialog.querySelector('input[name="exp-tiles"]:checked')?.value || 'light',
     color: exportDialog.querySelector('input[name="exp-color"]:checked')?.value || '',
     arrows: $('#exp-arrows').checked,
     qr: $('#exp-qr').checked,
@@ -1714,6 +1750,8 @@ if (savedExport) {
   if (radio && EXPORT_SIZES[savedExport.size]) radio.checked = true;
   const frame = exportDialog.querySelector(`input[name="exp-frame"][value="${savedExport.framing}"]`);
   if (frame && FRAMINGS[savedExport.framing]) frame.checked = true;
+  const tiles = exportDialog.querySelector(`input[name="exp-tiles"][value="${savedExport.tiles}"]`);
+  if (tiles) tiles.checked = true;
   for (const k of ['stats', 'profile', 'numbers', 'soften', 'qr']) if (k in savedExport) $(`#exp-${k}`).checked = !!savedExport[k];
 }
 if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;
