@@ -11,6 +11,9 @@ import {
   formatDistance,
   formatElevation,
   gradeAt,
+  arrowSpots,
+  distanceAt,
+  distanceRuns,
   haversine,
   heightRuns,
   numberFormat,
@@ -21,7 +24,7 @@ import { computeProfile } from './elevation.js';
 import { drawProfile, heightColor } from './profile.js';
 import { drawQr, makeQr } from './qr.js';
 import { DEFAULT_LAYER, LAYERS, OVERLAYS } from './layers.js';
-import { EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
+import { ARROW_PATH, ARROW_SPACING, EXPORT_SIZES, FRAMINGS, renderRouteImage } from './export.js';
 import { parseGpx, prepareImport, routeToGpx } from './gpx.js';
 import { ICONS } from './icons.js';
 import { DEFAULT_MODE, DEFAULT_RUN_KMH, MODES, durationParts, formatDuration, routeMode, timeAt, timeline } from './pace.js';
@@ -139,6 +142,7 @@ function commit() {
 
 const map = L.map('map', { zoomControl: false, doubleClickZoom: false, maxZoom: 19 }).setView([30, -30], 3);
 map.createPane('midpoints').style.zIndex = 590;
+map.createPane('arrows').style.zIndex = 450; // over the route, under midpoint handles and waypoints
 const hoverPane = map.createPane('hover');
 hoverPane.style.zIndex = 650;
 hoverPane.style.pointerEvents = 'none';
@@ -247,10 +251,14 @@ let scaleControl = null;
 const casing = L.polyline([], { color: '#fff', weight: 8, opacity: 0.9, interactive: false }).addTo(map);
 const routeLine = L.polyline([], { color: ROUTE_COLOR, weight: 4, interactive: false }).addTo(map);
 const hitLine = L.polyline([], { color: '#000', opacity: 0, weight: 18, className: 'route-hit' }).addTo(map);
-// With "Color by elevation" on, the route again in short runs colored by elevation, over the plain line.
-const heightLayer = L.layerGroup().addTo(map);
-let heightColors = prefs.get('heightColors') === true;
-let heightKey = '';
+// Display options, kept in this browser (not the link): color the route by elevation or by
+// distance (the route again in short colored runs, over the plain line), and direction arrows.
+const colorLayer = L.layerGroup().addTo(map);
+const arrowLayer = L.layerGroup().addTo(map);
+const ROUTE_COLORS = ['elevation', 'distance'];
+let routeColor = prefs.get('routeColor') ?? (prefs.get('heightColors') === true ? 'elevation' : '');
+if (!ROUTE_COLORS.includes(routeColor)) routeColor = '';
+let showArrows = prefs.get('arrows') === true;
 const midLayer = L.layerGroup().addTo(map);
 const markerLayer = L.layerGroup().addTo(map);
 const hoverMarker = L.circleMarker([0, 0], {
@@ -280,6 +288,7 @@ map.on('zoomend', () => {
   updateMarkerDensity();
 });
 map.on('moveend', () => {
+  renderArrows(); // spaced on screen, and only drawn near the view
   const c = map.getCenter();
   prefs.set('view', { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), zoom: map.getZoom() });
 });
@@ -556,7 +565,8 @@ function renderRoute() {
   casing.setLatLngs(ll);
   routeLine.setLatLngs(ll);
   hitLine.setLatLngs(ll);
-  renderHeightColors();
+  renderRouteColors();
+  renderArrows();
   legLayer.clearLayers();
   for (let i = 1; i < state.points.length; i++) {
     const { kind } = legOf(i);
@@ -572,20 +582,77 @@ function renderRoute() {
   syncRoutingCredit();
 }
 
-// Colors the route by elevation once the profile for its current shape is in; until then (while a
-// waypoint is dragged, say) it shows plain.
-function renderHeightColors() {
-  const on = heightColors && elevReady() && elev.samples?.length > 1;
-  const key = on ? elev.key : '';
-  if (key === heightKey) return;
-  heightKey = key;
-  heightLayer.clearLayers();
-  if (!on) return;
-  for (const { t, points } of heightRuns(elev.points, elev.cum, elev.samples)) {
-    const ll = points.map((p) => [p.lat, p.lng]);
-    L.polyline(ll, { color: heightColor(t), weight: 4.5, opacity: 1, interactive: false }).addTo(heightLayer);
+// The route's color at distance d along it, for arrows and the hover dot.
+function routeColorAt(d) {
+  if (routeColor === 'distance' && geom.total > 0) return heightColor(d / geom.total);
+  if (routeColor === 'elevation' && elevReady() && elev.max != null) {
+    const e = elevationAt(elev.samples, d);
+    if (e != null) return heightColor(elev.max > elev.min ? (e - elev.min) / (elev.max - elev.min) : 0.5);
   }
+  return ROUTE_COLOR;
+}
+
+// By distance the colors follow every change, even mid-drag; by elevation they wait for the profile
+// of the route's current shape, and the route shows plain until then. The runs' polylines are
+// reused, so a drag only moves them.
+let colorLines = [];
+let colorKey = '';
+function renderRouteColors() {
+  const byElevation = routeColor === 'elevation' && elevReady() && elev.samples?.length > 1;
+  const byDistance = routeColor === 'distance' && geom.line.length > 1;
+  const key = byElevation ? `e${elev.key}` : byDistance ? `d${geom.key}` : '';
+  if (key === colorKey) return;
+  colorKey = key;
+  const runs = byElevation ? heightRuns(elev.points, elev.cum, elev.samples) : byDistance ? distanceRuns(geom.line, geom.cum) : [];
+  runs.forEach(({ t, points }, i) => {
+    const ll = points.map((p) => [p.lat, p.lng]);
+    const color = heightColor(t);
+    if (colorLines[i]) colorLines[i].setLatLngs(ll).setStyle({ color });
+    else colorLines[i] = L.polyline(ll, { color, weight: 4.5, opacity: 1, interactive: false }).addTo(colorLayer);
+  });
+  for (const extra of colorLines.splice(runs.length)) colorLayer.removeLayer(extra);
   legLayer.eachLayer((l) => l.bringToFront()); // keep pending and failed segments' dashes visible
+}
+
+// Direction arrows about ARROW_SPACING pixels apart, laid out per leg so none lands on a waypoint
+// or a midpoint handle (see arrowSpots); only those near the view are drawn.
+const ARROW_ICON = L.divIcon({
+  className: 'route-arrow',
+  html: `<svg viewBox="-7 -7 14 14" width="18" height="18" aria-hidden="true"><path d="${ARROW_PATH}"/></svg>`,
+  iconSize: [18, 18],
+  iconAnchor: [9, 9],
+});
+const MAX_ARROWS = 600;
+let arrowMarkers = [];
+function renderArrows() {
+  const shown = [];
+  if (showArrows && geom.line.length > 1) {
+    const xy = geom.line.map((p) => {
+      const q = map.latLngToLayerPoint([p.lat, p.lng]);
+      return [q.x, q.y];
+    });
+    const origin = map.getPixelOrigin();
+    const view = map.getPixelBounds();
+    const pad = 100;
+    for (const a of arrowSpots(xy, geom.wpIndex, ARROW_SPACING)) {
+      const x = a.x + origin.x;
+      const y = a.y + origin.y;
+      if (x < view.min.x - pad || x > view.max.x + pad || y < view.min.y - pad || y > view.max.y + pad) continue;
+      shown.push(a);
+      if (shown.length === MAX_ARROWS) break;
+    }
+  }
+  shown.forEach((a, i) => {
+    const ll = map.layerPointToLatLng([a.x, a.y]);
+    if (!arrowMarkers[i]) arrowMarkers[i] = L.marker(ll, { icon: ARROW_ICON, pane: 'arrows', interactive: false, keyboard: false }).addTo(arrowLayer);
+    else arrowMarkers[i].setLatLng(ll);
+    const svg = arrowMarkers[i].getElement()?.firstElementChild;
+    if (svg) {
+      svg.style.transform = `rotate(${a.angle}rad)`;
+      svg.style.fill = routeColorAt(distanceAt(geom.cum, a.at));
+    }
+  });
+  for (const extra of arrowMarkers.splice(shown.length)) arrowLayer.removeLayer(extra);
 }
 
 function markerIcon(i, n, selected) {
@@ -1094,7 +1161,8 @@ function runElevation() {
       renderStats();
       renderListMetrics();
       renderProfile();
-      renderHeightColors();
+      renderRouteColors();
+      renderArrows();
     });
   return elevPromise;
 }
@@ -1163,7 +1231,7 @@ function renderProfile() {
       colors: themeColors(),
       hoverD: elevReady() ? hoverD : null,
       dim: !elevReady(),
-      heightColors,
+      colorBy: routeColor || null,
     });
     if (!profileGeom && elevReady()) message = 'No elevation data for this area.';
   }
@@ -1186,8 +1254,7 @@ function setHover(d) {
   hoverD = clamp(d, 0, elev.cum[elev.cum.length - 1]);
   const p = pointAtDistance(elev.points, elev.cum, hoverD);
   const e = elevationAt(elev.samples, hoverD);
-  const t = elev.max > elev.min ? (e - elev.min) / (elev.max - elev.min) : 0.5;
-  hoverMarker.setStyle({ fillColor: heightColors && e != null ? heightColor(t) : ROUTE_COLOR });
+  hoverMarker.setStyle({ fillColor: routeColorAt(hoverD) });
   hoverMarker.setLatLng([p.lat, p.lng]);
   if (!map.hasLayer(hoverMarker)) hoverMarker.addTo(map);
   renderProfile();
@@ -1241,14 +1308,33 @@ function setProfileOpen(open) {
 }
 $('#profile-toggle').addEventListener('click', () => setProfileOpen($('#profile').classList.contains('collapsed')));
 
-const heightToggle = $('#height-colors');
-heightToggle.checked = heightColors;
-heightToggle.addEventListener('change', () => {
-  heightColors = heightToggle.checked;
-  prefs.set('heightColors', heightColors);
-  renderHeightColors();
+// The Display menu. Basecoat's dropdown opens it and ticks items; the state lives here, and the
+// two colorings are exclusive: choosing one turns the other off.
+const displayMenu = $('#display-menu');
+function syncDisplayMenu() {
+  for (const item of displayMenu.querySelectorAll('[data-display]')) {
+    const k = item.dataset.display;
+    item.setAttribute('aria-checked', String(k === 'arrows' ? showArrows : routeColor === k));
+  }
+  $('#display-trigger').dataset.color = routeColor;
+}
+displayMenu.addEventListener('click', (e) => {
+  const item = e.target.closest('[data-display]');
+  if (!item) return;
+  const k = item.dataset.display;
+  if (k === 'arrows') {
+    showArrows = !showArrows;
+    prefs.set('arrows', showArrows);
+  } else {
+    routeColor = routeColor === k ? '' : k;
+    prefs.set('routeColor', routeColor);
+  }
+  syncDisplayMenu();
+  renderRouteColors();
+  renderArrows();
   renderProfile();
 });
+syncDisplayMenu();
 
 new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true })).observe($('#map'));
 new ResizeObserver(() => renderProfile()).observe(profileBody);
@@ -1569,7 +1655,8 @@ function exportOptions() {
     profile: $('#exp-profile').checked,
     numbers: $('#exp-numbers').checked,
     soften: $('#exp-soften').checked,
-    colors: $('#exp-colors').checked,
+    color: exportDialog.querySelector('input[name="exp-color"]:checked')?.value || '',
+    arrows: $('#exp-arrows').checked,
     qr: $('#exp-qr').checked,
   };
 }
@@ -1585,7 +1672,7 @@ async function renderExport() {
   const options = exportOptions();
   prefs.set('export', options);
   setExportBusy(true);
-  if (options.stats || options.profile || options.colors) await ensureElevation();
+  if (options.stats || options.profile || options.color === 'elevation') await ensureElevation();
   else await waitForRouting();
   if (token !== exportToken) return;
   updateGeometry();
@@ -1604,6 +1691,7 @@ async function renderExport() {
       overlays: state.overlays,
       elevation: elevReady() ? elev : null,
       link: location.href,
+      stops: geom.wpIndex,
       options,
     });
   } catch (err) {
@@ -1631,7 +1719,9 @@ if (!('ClipboardItem' in window)) $('#export-copy').hidden = true;
 $('#export-image').addEventListener('click', () => {
   writeHash(); // the QR code holds the current link
   $('#exp-layer').textContent = [LAYERS[state.layer].name, ...state.overlays.map((k) => OVERLAYS[k].name)].join(' + ');
-  $('#exp-colors').checked = heightColors; // as the map shows it; changeable for this image
+  // Route color and arrows as the map shows them; changeable for this image.
+  exportDialog.querySelector(`input[name="exp-color"][value="${routeColor}"]`).checked = true;
+  $('#exp-arrows').checked = showArrows;
   exportDialog.showModal();
   renderExport();
 });

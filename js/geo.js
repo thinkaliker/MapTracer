@@ -268,3 +268,68 @@ export function heightRuns(points, cum, samples, levels = 48) {
   }
   return runs;
 }
+
+/**
+ * The route split into `levels` equal lengths, to color it from start to end: [{t, points}], with
+ * `t` from 0 for the first stretch to 1 for the last. `points` and `cum` are the line and its
+ * cumulative distances.
+ */
+export function distanceRuns(points, cum, levels = 64) {
+  const total = cum[cum.length - 1] || 0;
+  const runs = [];
+  if (!(total > 0)) return runs;
+  let j = 0;
+  for (let k = 0; k < levels; k++) {
+    const a = (total * k) / levels;
+    const b = (total * (k + 1)) / levels;
+    const run = { t: k / (levels - 1), points: [pointAtDistance(points, cum, a)] };
+    while (j < points.length && cum[j] < b) {
+      if (cum[j] > a) run.points.push({ lat: points[j].lat, lng: points[j].lng });
+      j++;
+    }
+    run.points.push(pointAtDistance(points, cum, b));
+    runs.push(run);
+  }
+  return runs;
+}
+
+/**
+ * Where to put direction arrows along a line in screen space ([[x, y]]) whose waypoints are at the
+ * indexes `stops`: [{x, y, angle, at}]. Each half of each leg (waypoint to midpoint, where its
+ * handle sits, and on) gets arrows about `spacing` apart, kept `clear` from both ends, so none sits
+ * on a marker and every leg with room shows its direction. Each arrow sits 30% into its slot, so
+ * a leg retraced the other way puts its arrows beside these, not on them. `angle` is the direction
+ * of travel in radians (y down, as on screen); `at` the segment index plus the fraction along it.
+ */
+export function arrowSpots(xy, stops, spacing, clear = 18) {
+  const len = [0];
+  for (let i = 1; i < xy.length; i++) len.push(len[i - 1] + Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]));
+  const targets = [];
+  for (let k = 1; k < stops.length; k++) {
+    const a = len[stops[k - 1]];
+    const b = len[stops[k]];
+    for (const [lo, hi] of [[a, (a + b) / 2], [(a + b) / 2, b]]) {
+      if (hi - lo < 2 * clear) continue;
+      const n = Math.max(1, Math.round((hi - lo) / spacing));
+      for (let j = 0; j < n; j++) targets.push(clamp(lo + ((hi - lo) * (j + 0.3)) / n, lo + clear, hi - clear));
+    }
+  }
+  const out = [];
+  let i = 1;
+  for (const t of targets) {
+    while (i < xy.length - 1 && (len[i] < t || len[i] === len[i - 1])) i++;
+    const seg = len[i] - len[i - 1];
+    if (!(seg > 0)) continue;
+    const [x0, y0] = xy[i - 1];
+    const [x1, y1] = xy[i];
+    const f = clamp((t - len[i - 1]) / seg, 0, 1);
+    out.push({ x: x0 + (x1 - x0) * f, y: y0 + (y1 - y0) * f, angle: Math.atan2(y1 - y0, x1 - x0), at: i - 1 + f });
+  }
+  return out;
+}
+
+/** Distance along the line at `at` (a segment index plus a fraction, as alongLine gives). */
+export function distanceAt(cum, at) {
+  const i = Math.min(Math.floor(at), cum.length - 2);
+  return cum[i] + (cum[i + 1] - cum[i]) * (at - i);
+}

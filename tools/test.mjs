@@ -17,7 +17,7 @@ import { makeQr } from '../js/qr.js';
 import { durationParts, routeMode, speedFor, timeAt, timeline } from '../js/pace.js';
 import { RoutingError, decodePolyline, routeLocal } from '../js/routing.js';
 import { prepareImport } from '../js/gpx.js';
-import { heightRuns, simplify } from '../js/geo.js';
+import { arrowSpots, distanceAt, distanceRuns, heightRuns, simplify } from '../js/geo.js';
 
 let passed = 0;
 const tests = [];
@@ -437,6 +437,43 @@ test('height runs cover the line, lowest blue (t 0) to highest red (t 1)', () =>
   const gapped = heightRuns(line, cum, samples);
   assert.equal(gapped.slice(1).filter((r, i) => !close(gapped[i].points.at(-1), r.points[0])).length, 1);
   assert.deepEqual([...new Set(heightRuns(line, cum, samples.map(({ d }) => ({ d, e: 7 }))).map((r) => r.t))], [24 / 47]);
+});
+
+test('distance runs: equal stretches from start (t 0) to end (t 1), meeting end to end', () => {
+  const line = [{ lat: 0, lng: 0 }, { lat: 0, lng: 0.01 }, { lat: 0.01, lng: 0.01 }, { lat: 0.01, lng: 0.02 }];
+  const cum = cumulative(line);
+  const runs = distanceRuns(line, cum, 10);
+  assert.equal(runs.length, 10);
+  assert.equal(runs[0].t, 0);
+  assert.equal(runs[9].t, 1);
+  const close = (a, b) => haversine(a, b) < 0.01;
+  assert.ok(close(runs[0].points[0], line[0]));
+  assert.ok(close(runs[9].points.at(-1), line[3]));
+  for (let i = 1; i < 10; i++) assert.ok(close(runs[i - 1].points.at(-1), runs[i].points[0]));
+  // Each stretch is a tenth of the route, corners included.
+  for (const r of runs) assert.ok(Math.abs(cumulative(r.points).at(-1) - cum[3] / 10) < 0.5);
+  assert.deepEqual(distanceRuns([line[0]], [0]), []);
+});
+
+test('direction arrows: in each half of each leg, clear of markers, pointing along the route', () => {
+  // Waypoints at 0 (x 0), 2 (x 400, after a bend) and 3 (x 400, y 80): legs of 400 and 80 pixels.
+  const xy = [[0, 0], [200, 0], [400, 0], [400, 80]];
+  const spots = arrowSpots(xy, [0, 2, 3], 100);
+  const xs = spots.map((a) => [Math.round(a.x), Math.round(a.y)]);
+  // First leg: halves of 200, two arrows each, 30% into 100-pixel slots. Second: one per 40-pixel half.
+  assert.deepEqual(xs, [[30, 0], [130, 0], [230, 0], [330, 0], [400, 18], [400, 58]]);
+  assert.equal(spots[0].angle, 0);
+  assert.equal(spots[4].angle, Math.PI / 2); // down the screen
+  assert.equal(spots[1].at, 0.65);
+  assert.equal(distanceAt([0, 1000, 2000, 2400], spots[1].at), 650);
+  assert.equal(distanceAt([0, 1000, 2000], 2), 2000);
+  // A leg too short for an arrow clear of both ends gets none; repeated points are skipped.
+  assert.deepEqual(arrowSpots([[0, 0], [30, 0]], [0, 1], 100), []);
+  assert.equal(arrowSpots([[0, 0], [0, 0], [100, 0]], [0, 2], 100).every((a) => a.angle === 0), true);
+  // Retraced the other way, the arrows land beside the first ones.
+  const back = arrowSpots([[400, 0], [0, 0]], [0, 1], 100).map((a) => Math.round(a.x));
+  const out = arrowSpots([[0, 0], [400, 0]], [0, 1], 100).map((a) => Math.round(a.x));
+  for (const x of back) assert.ok(out.every((o) => Math.abs(o - x) >= 30));
 });
 
 test('QR codes: H with a logo for short links, Q for long, none past the limit', () => {

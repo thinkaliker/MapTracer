@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="css/style.css" />
     <script src="vendor/leaflet/leaflet.js"></script>
     <script src="vendor/basecoat/basecoat.min.js" defer></script>
+    <script src="vendor/basecoat/dropdown-menu.min.js" defer></script>
     <script src="vendor/basecoat/toast.min.js" defer></script>
     <script type="module" src="js/app.js"></script>
   </head>
@@ -139,10 +140,17 @@
             </button>
             <span class="profile-summary" id="profile-summary" hidden><span class="long"></span><span class="short"></span></span>
             <span class="spacer"></span>
-            <label class="height-toggle" for="height-colors" data-tooltip="Blue at the lowest point, red at the highest" data-side="top" data-align="end">
-              <input type="checkbox" id="height-colors" role="switch" class="input" />
-              <span class="long">Color by elevation</span><span class="short">Colors</span>
-            </label>
+            <div class="dropdown-menu" id="display-menu">
+              <button type="button" class="btn" data-variant="ghost" data-size="xs" id="display-trigger" aria-haspopup="menu" aria-controls="display-list" aria-expanded="false" aria-label="Display" data-icon="sliders"><span class="label">Display</span><span class="ramp-swatch" aria-hidden="true"></span></button>
+              <div data-popover aria-hidden="true" data-side="top" data-align="end" class="display-popover">
+                <div role="menu" id="display-list" aria-labelledby="display-trigger">
+                  <div role="menuitemcheckbox" aria-checked="false" data-display="elevation" data-icon="mountain">Color by elevation<span data-indicator data-icon="check"></span></div>
+                  <div role="menuitemcheckbox" aria-checked="false" data-display="distance" data-icon="ruler">Color by distance<span data-indicator data-icon="check"></span></div>
+                  <hr role="separator" />
+                  <div role="menuitemcheckbox" aria-checked="false" data-display="arrows" data-icon="arrows">Direction arrows<span data-indicator data-icon="check"></span></div>
+                </div>
+              </div>
+            </div>
             <a class="profile-credit" href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a>
           </header>
           <div class="profile-body" id="profile-body">
@@ -188,12 +196,20 @@
               </div>
             </fieldset>
             <fieldset class="fieldset">
+              <legend>Route color</legend>
+              <div role="radiogroup" aria-label="Route color" class="choices">
+                <label><input type="radio" class="input" name="exp-color" value="" checked /> Plain</label>
+                <label><input type="radio" class="input" name="exp-color" value="elevation" /> By elevation</label>
+                <label><input type="radio" class="input" name="exp-color" value="distance" /> By distance</label>
+              </div>
+            </fieldset>
+            <fieldset class="fieldset">
               <legend>Include</legend>
               <div class="choices">
                 <label><input type="checkbox" class="input" id="exp-stats" checked /> Title and stats</label>
                 <label><input type="checkbox" class="input" id="exp-profile" checked /> Elevation profile</label>
                 <label><input type="checkbox" class="input" id="exp-numbers" checked /> Waypoint numbers</label>
-                <label><input type="checkbox" class="input" id="exp-colors" /> Color by elevation</label>
+                <label><input type="checkbox" class="input" id="exp-arrows" /> Direction arrows</label>
                 <label><input type="checkbox" class="input" id="exp-qr" /> QR code for the link</label>
                 <label><input type="checkbox" class="input" id="exp-soften" /> Soften the map</label>
               </div>
@@ -237,7 +253,8 @@
           <li><strong>Click or drag the small dot</strong> halfway along a segment to insert a waypoint there.</li>
           <li><strong>Drag the ⋮⋮ handle</strong> in the list to reorder waypoints, or focus it and press ↑ / ↓. Click a name to rename it.</li>
           <li><strong>Follow paths</strong> makes segments follow OpenStreetMap ways for the chosen mode instead of running straight. The small segment badge under each waypoint (straight line or winding path) switches just that segment, for example to cut across a field. A segment whose path would be a big detour starts out straight: that usually means a crossing or path is missing from the map. Click its badge to follow paths anyway.</li>
-          <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point. <strong>Color by elevation</strong>, above the profile, colors the route from blue at its lowest point through green to red at its highest.</li>
+          <li>Hover the elevation profile, or the route itself, to see distance, height and grade at any point.</li>
+          <li><strong>Display</strong>, above the profile, can color the route by elevation (blue at its lowest point, through green, to red at its highest) or by distance (blue at the start to red at the finish), and add direction arrows, which help where the route doubles back on itself.</li>
           <li><strong>Open a GPX file</strong> with the upload button, or drop it on the page, to edit it. A recorded track is simplified to as few waypoints as keep within a few meters of it; a file exported from MapTracer reopens exactly as it was.</li>
           <li><kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> undoes, <kbd class="kbd">Shift</kbd> + <kbd class="kbd">Ctrl</kbd>/<kbd class="kbd">⌘</kbd> + <kbd class="kbd">Z</kbd> redoes, <kbd class="kbd">Delete</kbd> removes the selected waypoint.</li>
         </ul>

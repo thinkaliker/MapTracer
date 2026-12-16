@@ -36,9 +36,9 @@ export function heightColor(t, alpha = 1) {
   return alpha < 1 ? `rgba(${R}, ${G}, ${B}, ${alpha})` : `rgb(${R}, ${G}, ${B})`;
 }
 
-// A vertical canvas gradient from height color 0 at y0 to 1 at y1, fading from alpha a0 to a1.
-function heightGradient(ctx, y0, y1, a0 = 1, a1 = 1) {
-  const g = ctx.createLinearGradient(0, y0, 0, y1);
+// A canvas gradient from color 0 at (x0, y0) to 1 at (x1, y1), fading from alpha a0 to a1.
+function rampGradient(ctx, x0, y0, x1, y1, a0 = 1, a1 = a0) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
   for (let k = 0; k <= 12; k++) g.addColorStop(k / 12, heightColor(k / 12, a0 + ((a1 - a0) * k) / 12));
   return g;
 }
@@ -57,11 +57,12 @@ function nextNice(step) {
  * or null when there is nothing to draw.
  *
  * samples: [{d, e}] in meters; marks: waypoint distances; hoverD: distance to highlight.
- * colors: { line, fillTop, fillBottom, grid, text, mark, hover, bg }. heightColors: color the
- * line and fill by elevation instead, blue at the lowest point to red at the highest.
+ * colors: { line, fillTop, fillBottom, grid, text, mark, hover, bg }. colorBy: 'elevation' colors
+ * the line and fill blue at the lowest point to red at the highest, 'distance' blue at the start
+ * to red at the end.
  */
 export function drawProfile(ctx, o) {
-  const { x, y, w, h, samples, units, colors, marks = [], hoverD = null, scale = 1, dim = false, heightColors = false } = o;
+  const { x, y, w, h, samples, units, colors, marks = [], hoverD = null, scale = 1, dim = false, colorBy = null } = o;
   const u = UNITS[units];
   const total = samples.length ? samples[samples.length - 1].d : 0;
   if (!(total > 0)) return null;
@@ -160,13 +161,18 @@ export function drawProfile(ctx, o) {
   area.lineTo(firstX, py + ph);
   area.closePath();
   ctx.globalAlpha = dim ? 0.4 : 1;
-  // By height, the color depends only on elevation, which is the y axis: a vertical gradient.
-  // A dead flat route is all one color, the middle one.
+  // By elevation, the color depends only on the y axis, so it's a vertical gradient (a dead flat
+  // route is all the middle color); by distance, only on the x axis, so a horizontal one.
   const flat = !(dataHi > dataLo);
   const tAt = (v) => (flat ? 0.5 : (v - dataLo) / (dataHi - dataLo));
-  const byHeight = (a0, a1) => (flat ? heightColor(0.5, a1) : heightGradient(ctx, vToY(dataLo), vToY(dataHi), a0, a1));
+  const ramp = (a0, a1) =>
+    colorBy === 'distance'
+      ? rampGradient(ctx, px, 0, px + pw, 0, a1)
+      : flat
+        ? heightColor(0.5, a1)
+        : rampGradient(ctx, 0, vToY(dataLo), 0, vToY(dataHi), a0, a1);
   let fill;
-  if (heightColors) fill = byHeight(0.1, 0.34);
+  if (colorBy) fill = ramp(0.1, colorBy === 'distance' ? 0.24 : 0.34);
   else {
     fill = ctx.createLinearGradient(0, py, 0, py + ph);
     fill.addColorStop(0, colors.fillTop);
@@ -174,7 +180,7 @@ export function drawProfile(ctx, o) {
   }
   ctx.fillStyle = fill;
   ctx.fill(area);
-  ctx.strokeStyle = heightColors ? byHeight(1, 1) : colors.line;
+  ctx.strokeStyle = colorBy ? ramp(1, 1) : colors.line;
   ctx.lineWidth = 2 * scale;
   ctx.lineJoin = 'round';
   ctx.stroke(line);
@@ -201,7 +207,8 @@ export function drawProfile(ctx, o) {
     if (e != null) {
       ctx.beginPath();
       ctx.arc(X, vToY(e * u.elevPerM), 4.5 * scale, 0, Math.PI * 2);
-      ctx.fillStyle = heightColors ? heightColor(tAt(e * u.elevPerM)) : colors.line;
+      ctx.fillStyle =
+        colorBy === 'elevation' ? heightColor(tAt(e * u.elevPerM)) : colorBy === 'distance' ? heightColor(hoverD / total) : colors.line;
       ctx.fill();
       ctx.lineWidth = 2 * scale;
       ctx.strokeStyle = colors.bg;

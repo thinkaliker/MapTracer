@@ -2,7 +2,18 @@
 // stats and elevation profile. Everything is drawn on a canvas in the browser.
 
 import { LAYERS, OVERLAYS, tileUrl } from './layers.js';
-import { clamp, distanceParts, heightRuns, UNITS, numberFormat } from './geo.js';
+import {
+  arrowSpots,
+  clamp,
+  cumulative,
+  distanceAt,
+  distanceParts,
+  distanceRuns,
+  elevationAt,
+  heightRuns,
+  UNITS,
+  numberFormat,
+} from './geo.js';
 import { durationParts } from './pace.js';
 import { FONT, drawProfile, heightColor } from './profile.js';
 import { drawQr, makeQr, roundedRect } from './qr.js';
@@ -120,6 +131,11 @@ function loadTiles(def, view, W, H) {
   return Promise.all(jobs);
 }
 
+// A direction arrow: a notched arrowhead about 10 units long, centered on the origin, pointing
+// along +x. Shared with the map, which draws it as SVG.
+export const ARROW_PATH = 'M-4.5 -5 L5 0 L-4.5 5 L-2 0 Z';
+export const ARROW_SPACING = 90; // screen pixels between arrows
+
 function pathOf(view, line) {
   const path = new Path2D();
   line.forEach((p, i) => {
@@ -131,8 +147,10 @@ function pathOf(view, line) {
 }
 
 // `line` is the full route (including any path it follows); `points` are the waypoints. `runs`,
-// if given, color the line by elevation (see heightRuns).
-function drawRoute(ctx, line, points, view, s, numbers, runs) {
+// if given, color the line (see heightRuns and distanceRuns); `arrowColor(d)`, if given, adds
+// direction arrows, colored by their distance d along the route. `stops` are the waypoints'
+// indexes in the line.
+function drawRoute(ctx, line, points, stops, view, s, numbers, runs, arrowColor) {
   const px = points.map((p) => toCanvas(view, p));
   const lw = Math.max(4, Math.round(6 * s));
   ctx.lineJoin = 'round';
@@ -148,6 +166,25 @@ function drawRoute(ctx, line, points, view, s, numbers, runs) {
     for (const { t, points: run } of runs || []) {
       ctx.strokeStyle = heightColor(t);
       ctx.stroke(pathOf(view, run));
+    }
+  }
+
+  if (arrowColor && line.length > 1) {
+    const cum = cumulative(line);
+    const shape = new Path2D(ARROW_PATH);
+    const k = 1.75 * s;
+    for (const a of arrowSpots(line.map((p) => toCanvas(view, p)), stops, ARROW_SPACING * 1.3 * s, 24 * s)) {
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(a.angle);
+      ctx.scale(k, k);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke(shape);
+      ctx.fillStyle = arrowColor(distanceAt(cum, a.at));
+      ctx.fill(shape);
+      ctx.restore();
     }
   }
 
@@ -281,11 +318,13 @@ const STATS_H = 150; // height of title + subtitle + stats row, at s = 1
 /**
  * Draws the export into `canvas`. `line` is the full route and `points` its waypoints;
  * `distance` (m) and `seconds` (moving time) are precomputed; `elevation` is the profile, or null;
- * `credits` lists any routing services used; `link` is the route's address, for the QR code.
- * options: { size, framing, stats, profile, numbers, soften, colors, qr }
+ * `stops` are the waypoints' indexes in `line`; `credits` lists any routing services used; `link` is
+ * the route's address, for the QR code.
+ * options: { size, framing, stats, profile, numbers, soften, color ('', 'elevation' or 'distance'),
+ * arrows, qr }
  */
 export async function renderRouteImage(canvas, opts) {
-  const { line, points, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], link, options } = opts;
+  const { line, points, stops, distance, seconds, activity, title, units, layer, overlays, elevation, credits = [], link, options } = opts;
   const { w: W, h: H } = EXPORT_SIZES[options.size] || EXPORT_SIZES.landscape;
   canvas.width = W;
   canvas.height = H;
@@ -355,8 +394,25 @@ export async function renderRouteImage(canvas, opts) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.fillRect(0, 0, W, mapH);
   }
-  const colored = options.colors && elevation?.samples?.length > 1;
-  drawRoute(ctx, line, points, view, s, options.numbers, colored ? heightRuns(elevation.points, elevation.cum, elevation.samples) : null);
+  const byElevation = options.color === 'elevation' && elevation?.samples?.length > 1 && elevation.max != null;
+  const total = cumulative(line).at(-1) || 0;
+  const runs = byElevation
+    ? heightRuns(elevation.points, elevation.cum, elevation.samples)
+    : options.color === 'distance'
+      ? distanceRuns(line, cumulative(line))
+      : null;
+  const arrowColor = !options.arrows
+    ? null
+    : byElevation
+      ? (d) => {
+          const e = elevationAt(elevation.samples, d);
+          const span = elevation.max - elevation.min;
+          return e == null ? C.route : heightColor(span > 0 ? (e - elevation.min) / span : 0.5);
+        }
+      : options.color === 'distance'
+        ? (d) => heightColor(total > 0 ? d / total : 0)
+        : () => C.route;
+  drawRoute(ctx, line, points, stops, view, s, options.numbers, runs, arrowColor);
   ctx.restore();
   drawCredits(ctx, [...new Set([...defs.map((d) => d.credit), ...credits])].join(' · '), W, mapH, s);
 
@@ -404,7 +460,7 @@ export async function renderRouteImage(canvas, opts) {
       units,
       colors: PROFILE_COLORS,
       scale: 1.3 * s,
-      heightColors: options.colors,
+      colorBy: options.color || null,
     });
   }
   if (qrBox && !qrBox.card) drawQr(ctx, qr, qrBox.x, qrBox.y, qrBox.side, { quiet: 0, light: null });

@@ -938,13 +938,12 @@ body {
 }
 
 #profile-toggle,
-.height-toggle,
+#display-menu,
 .profile-credit {
   flex-shrink: 0;
 }
 
-.profile-summary .short,
-.height-toggle .short {
+.profile-summary .short {
   display: none;
 }
 
@@ -953,14 +952,41 @@ body {
   text-decoration: none;
 }
 
-.height-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+#display-trigger {
   font-size: 12px;
+  font-weight: 500;
   color: var(--muted-foreground);
-  white-space: nowrap;
-  cursor: pointer;
+}
+
+#display-trigger[aria-expanded='true'] {
+  color: var(--foreground);
+}
+
+/* While the route is colored, the Display button shows the color ramp. */
+.ramp-swatch {
+  display: none;
+  width: 16px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgb(36, 99, 235), rgb(26, 158, 74), rgb(220, 40, 40));
+}
+
+#display-trigger:is([data-color='elevation'], [data-color='distance']) .ramp-swatch {
+  display: inline-block;
+}
+
+.display-popover {
+  min-width: 13rem;
+}
+
+/* Direction arrows on the map: filled with the route's color there, outlined in white. */
+.route-arrow svg {
+  display: block;
+  overflow: visible;
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 
 .profile-credit:hover {
@@ -1303,19 +1329,17 @@ code {
   }
 }
 
-/* A phone's elevation header: short forms of the summary and the switch's label. */
+/* A phone's elevation header: the summary in short. */
 @media (max-width: 560px) {
   .profile-head {
     gap: 10px;
   }
 
-  .profile-summary .long,
-  .height-toggle .long {
+  .profile-summary .long {
     display: none;
   }
 
-  .profile-summary .short,
-  .height-toggle .short {
+  .profile-summary .short {
     display: inline;
   }
 }
@@ -1330,5 +1354,9 @@ code {
   .profile-head {
     gap: 8px;
     padding-right: 10px;
+  }
+
+  #display-trigger .label {
+    display: none;
   }
 }

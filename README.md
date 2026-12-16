@@ -26,16 +26,19 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
   shown alongside as pace.
 - **Measure**: distance along the route, ascent and descent, and moving time, in km/m or mi/ft.
 - **Elevation profile**: hover it, or the route, to see distance, height and grade at any point.
-  "Color by elevation" colors the route on the map and in the profile from blue at its lowest
-  point through green to red at its highest.
+- **Display options** (the Display menu above the profile, remembered in your browser): color the
+  route on the map and in the profile by elevation (blue at its lowest point through green to red
+  at its highest) or by distance (blue at the start to red at the finish), and show direction
+  arrows, which tell overlapping or out-and-back stretches apart. Each half of each leg gets its
+  own arrows, so none hides under a waypoint or midpoint handle.
 - **Layers**: OpenStreetMap, OpenTopoMap, CyclOSM, Humanitarian and Esri satellite imagery, with
   optional Waymarked Trails hiking and cycling overlays.
 - **Share**: the page URL always holds the whole route. Copy it, bookmark it, or send it, or show
   it as a QR code (with the MapTracer logo in the middle) to open it on a phone.
 - **Export**: a PNG (landscape, square, portrait or story) with the map, route, stats and
   profile, framed Tight (a 100 ft border around the route), Close, Balanced or Wide, optionally
-  colored by elevation and with the link's QR code; or a GPX track for Garmin, Strava, Komoot and
-  the like.
+  colored by elevation or distance, with direction arrows, and with the link's QR code; or a GPX
+  track for Garmin, Strava, Komoot and the like.
 - **Open a GPX file** to edit it: use the upload button or drop it on the page (or, with the app
   installed, open `.gpx` files with MapTracer). A recorded track is simplified (Douglas–Peucker)
   to the fewest waypoints that stay within a few meters of it, 2 m at first and looser only to
@@ -109,8 +112,8 @@ python3 -m http.server 8000
 node tools/test.mjs   # unit tests: codec, geometry, timing, routing, PWA file list
 ```
 
-Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core and
-toast scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
+Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core, toast
+and dropdown menu scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
 (its ES module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
 styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
 GitHub Pages serves the `main` branch root.
