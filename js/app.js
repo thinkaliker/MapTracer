@@ -1745,7 +1745,7 @@ function download(blob, name) {
 // What Copy link, the QR codes and GPX files share: the route on its view-only page (see view mode).
 function shareLink() {
   writeHash();
-  return viewLink(location.href, buildHash(state));
+  return viewLink(shareToMain() ? `${MAIN_ORIGIN}/` : location.href, buildHash(state));
 }
 
 $('#copy-link').addEventListener('click', async () => {
@@ -2516,9 +2516,10 @@ $('#routes-file').addEventListener('change', async (e) => {
 
 /* ---------- the main address ---------- */
 
-// MapTracer lives at maptracer.app. Another copy (the GitHub Pages one) says so at the top of the
-// panel, with a link that opens the same route there. Browsers keep storage per address, so its
-// saved routes don't follow on their own; the note says how to bring them.
+// MapTracer lives at maptracer.app. The copy on GitHub Pages is for networks that block .app
+// addresses; it says so at the top of the panel, with a link that opens the same route there.
+// Browsers keep storage per address, so its saved routes don't follow on their own; the note says
+// how to bring them.
 const MAIN_ORIGIN = 'https://maptracer.app';
 const onMainSite = /^((www\.)?maptracer\.app|localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 function syncMovedBanner() {
@@ -2528,6 +2529,14 @@ function syncMovedBanner() {
   $('#moved-note').hidden = library.list().length === 0;
 }
 syncMovedBanner();
+
+// Links shared from the copy (copied, as QR codes, in images and GPX files) point to the copy, so
+// they open on the same networks. The switch in its banner points them to the main address.
+function shareToMain() {
+  return !onMainSite && prefs.get('shareMain') === true;
+}
+$('#share-main').checked = prefs.get('shareMain') === true;
+$('#share-main').addEventListener('change', (e) => prefs.set('shareMain', e.target.checked));
 
 /* ---------- view mode: what a shared link opens ---------- */
 

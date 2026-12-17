@@ -1485,10 +1485,23 @@ code {
   text-underline-offset: 2px;
 }
 
+.moved-banner p {
+  margin: 0;
+}
+
 .moved-note {
   display: block;
   color: var(--muted-foreground);
   font-size: 12px;
+}
+
+.moved-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 /* ---------- view mode: what a shared link (?share) opens ---------- */

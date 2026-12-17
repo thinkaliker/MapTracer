@@ -147,9 +147,12 @@ and dropdown menu scripts) and [qrcode-generator](https://github.com/kazuhikoara
 styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
 Cloudflare Pages serves the `main` branch root at maptracer.app (no build command, output
 directory `/`), with a redirect rule sending `www` to the apex. GitHub Pages serves the same branch
-at `thinkaliker.github.io/MapTracer/`, where a banner at the top of the panel points to
-maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
-saved routes and settings; the banner says to move routes with Export all and Import. Both
+at `thinkaliker.github.io/MapTracer/`, for networks that block `.app` addresses; a banner at the
+top of its panel points to maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
+saved routes and settings; the banner says to move routes with Export all and Import. Links
+shared from the copy (copied, QR codes, images, GPX files) point to the copy, so they open on the
+same networks; a switch in its banner points them to maptracer.app instead. maptracer.app's own
+links always point to maptracer.app. Both
 update on every push to `main`. Only maptracer.app can be installed (the page links the manifest
 only there). Its manifest's `scope_extensions` claims `https://thinkaliker.github.io`, which
 agrees in `/.well-known/web-app-origin-association` of the thinkaliker.github.io repo (scope
