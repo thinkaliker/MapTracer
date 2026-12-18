@@ -6,7 +6,7 @@
     <title>MapTracer</title>
     <meta
       name="description"
-      content="Draw your own route on OpenStreetMap, one waypoint at a time. Measure distance and elevation, then share it as a link, a picture or a GPX file. Runs entirely in your browser."
+      content="Draw your own route on OpenStreetMap, one waypoint at a time. Measure distance and elevation, then share it as a link, a picture or a GPX file."
     />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
@@ -162,6 +162,7 @@
 
       <main class="main">
         <div id="map" class="map"></div>
+        <p class="routing-chip" id="routing-chip" role="status" hidden><span class="spinner" aria-hidden="true"></span>Routing…</p>
         <section class="profile" id="profile" aria-label="Elevation profile">
           <header class="profile-head">
             <button class="btn" data-variant="ghost" data-size="xs" id="profile-toggle" type="button" aria-expanded="true" aria-controls="profile-body">
@@ -339,8 +340,8 @@
             <li>Satellite imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community</li>
             <li>Trail overlays © <a href="https://waymarkedtrails.org" target="_blank" rel="noopener">Waymarked Trails</a> (CC-BY-SA)</li>
             <li>Elevation from <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> by Mapzen, on AWS Open Data (<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">data sources</a>)</li>
-            <li>Place search by <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a></li>
-            <li>Routing by the <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a> server</li>
+            <li>Place search by <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a> (<a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">usage policy</a>)</li>
+            <li>Routing by the <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a> server. Searches and OSRM routing go through MapTracer’s proxy, which keeps all users together to their one-request-a-second limits.</li>
             <li>In-browser routing data from Overpass servers at <a href="https://overpass.private.coffee/" target="_blank" rel="noopener">Private.coffee</a> (<a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">privacy policy</a>), <a href="https://ovp.dresel.systems/" target="_blank" rel="noopener">dresel.systems</a> and <a href="https://overpass-api.de" target="_blank" rel="noopener">overpass-api.de</a>, plus NextGIS and FairwayMapper with your key</li>
             <li><a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a> (BSD-2-Clause), <a href="https://basecoatui.com" target="_blank" rel="noopener">Basecoat</a> (MIT), <a href="https://github.com/kazuhikoarase/qrcode-generator" target="_blank" rel="noopener">qrcode-generator</a> by Kazuhiko Arase (MIT) and icons adapted from <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a> (ISC)</li>
             <li>QR Code is a registered trademark of DENSO WAVE INCORPORATED</li>

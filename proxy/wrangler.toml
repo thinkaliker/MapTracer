@@ -1,0 +1,22 @@
+# MapTracer's request proxy (see "Request proxy" in the README). Deployed from this folder by
+# Cloudflare Workers Builds, or by hand with `npx wrangler deploy`.
+name = "maptracer-proxy"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# Served at https://maptracer-proxy.<your subdomain>.workers.dev, an address networks that block
+# .app domains usually still reach. Set PROXY_URL in js/upstream.js to it.
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "QUEUE"
+class_name = "ServiceQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ServiceQueue"]
+
+# Local development only (in .dev.vars, never set in production):
+#   DEV_ORIGINS          extra sites allowed to call it, e.g. http://localhost:8765
+#   UPSTREAM_OSRM, UPSTREAM_NOMINATIM   point a service at a test server

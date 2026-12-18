@@ -21,6 +21,7 @@ import { arrowSpots, distanceAt, distanceRuns, heightRuns, simplify } from '../j
 import { directionsLink, editLink, isShareUrl, viewLink } from '../js/share.js';
 import { mostlyInside, suggestNames, uniqueName } from '../js/naming.js';
 import { createLibrary, exportRoutes, parseExport } from '../js/library.js';
+import { Queue, parseRequest, refererFor } from '../proxy/src/core.js';
 
 let passed = 0;
 const tests = [];
@@ -601,6 +602,114 @@ test('QR codes: H with a badge for short links, Q for long, none past the limit'
   assert.equal(makeQr(link(3000)), null);
   assert.equal(typeof short.dark(0, 0), 'boolean');
   assert.equal(short.dark(0, 0), true); // a finder pattern's corner
+});
+
+test('proxy: only MapTracer’s sites, each with its own referrer', () => {
+  assert.equal(refererFor('https://maptracer.app'), 'https://maptracer.app/');
+  assert.equal(refererFor('https://thinkaliker.github.io'), 'https://thinkaliker.github.io/MapTracer/');
+  for (const bad of [null, '', 'https://evil.example', 'https://maptracer.app.evil.example', 'http://maptracer.app', 'https://www.maptracer.app']) {
+    assert.equal(refererFor(bad), null, bad);
+  }
+  assert.equal(refererFor('http://127.0.0.1:8765'), null);
+  assert.equal(refererFor('http://127.0.0.1:8765', 'http://localhost:8765, http://127.0.0.1:8765'), 'http://127.0.0.1:8765/');
+});
+
+test('proxy: requests pass only in the shapes the app sends, in a fixed order', () => {
+  const at = (path) => parseRequest(new URL(`https://p.example${path}`));
+  const route = '/v1/osrm/routed-foot/route/v1/driving/-117.150000,32.731000;-117.146000,32.733000';
+  const ok = at(`${route}?steps=true&overview=false&geometries=polyline6`);
+  assert.equal(ok.service, 'osrm');
+  assert.equal(ok.upstreamUrl, `https://routing.openstreetmap.de${route.slice(8)}?geometries=polyline6&overview=false&steps=true`);
+  assert.equal(at(`${route}?overview=false&steps=true&geometries=polyline6`).key, ok.key);
+  const search = at('/v1/nominatim/search?format=jsonv2&limit=6&accept-language=en-US&q=Balboa%20Park');
+  assert.equal(search.upstreamUrl, 'https://nominatim.openstreetmap.org/search?accept-language=en-US&format=jsonv2&limit=6&q=Balboa+Park');
+  const many = Array.from({ length: 26 }, (_, i) => `-117.1${i},32.7`).join(';');
+  for (const [path, status] of [
+    ['/v1/osrm/routed-foot/route/v1/driving/-117.15,32.73', 400], // one waypoint
+    [`/v1/osrm/routed-foot/route/v1/driving/${many}`, 400],
+    ['/v1/osrm/routed-foot/route/v1/driving/-117.15,32.73;abc,32.7', 400],
+    ['/v1/osrm/routed-foot/route/v1/driving/-117.15,95;-117.1,32.7', 400],
+    ['/v1/osrm/routed-foot/table/v1/driving/-117.15,32.73;-117.1,32.7', 400],
+    ['/v1/osrm/routed-train/route/v1/driving/-117.15,32.73;-117.1,32.7', 400],
+    [`${route}?alternatives=3`, 400],
+    [`${route}?steps=true&steps=false`, 400],
+    ['/v1/nominatim/search?format=jsonv2', 400], // no q
+    [`/v1/nominatim/search?q=${'x'.repeat(201)}`, 400],
+    ['/v1/nominatim/search?q=x&limit=50', 400],
+    ['/v1/nominatim/search?q=x&format=xml', 400],
+    ['/v1/nominatim/reverse?lat=1&lon=2', 400],
+    ['/v1/tiles/1/2/3.png', 404],
+    ['/osrm/route', 404],
+  ]) {
+    assert.equal(at(path).status, status, path);
+  }
+  assert.equal(parseRequest(new URL(`https://p.example${route}`), { osrm: 'http://127.0.0.1:9' }).upstreamUrl, `http://127.0.0.1:9${route.slice(8)}`);
+});
+
+// A queue on a clock that only moves when it sleeps.
+function fakeQueue(opts = {}) {
+  let t = 1_000_000;
+  const starts = [];
+  const queue = new Queue({ intervalMs: 1100, now: () => t, sleep: async (ms) => void (t += ms), ...opts });
+  const job = (key, { client = 'a', status = 200, takes = 300 } = {}) =>
+    queue.submit({
+      key,
+      client,
+      run: async () => {
+        starts.push({ key, at: t });
+        t += takes;
+        return { status, type: 'application/json', body: key };
+      },
+    });
+  return { queue, job, starts, advance: (ms) => (t += ms) };
+}
+
+test('proxy queue: first come, first served, one at a time, 1.1 s apart', async () => {
+  const { job, starts } = fakeQueue();
+  const answers = await Promise.all(['a', 'b', 'c', 'd'].map((k, i) => job(k, { client: `c${i}` })));
+  assert.deepEqual(answers.map((a) => a.body), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(starts.map((s) => s.key), ['a', 'b', 'c', 'd']);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i].at - starts[i - 1].at >= 1100);
+  // A slow answer holds the next one back until it's in (one connection), then the gap applies.
+  const slow = fakeQueue();
+  await Promise.all([slow.job('x', { takes: 3000 }), slow.job('y', { client: 'b' })]);
+  assert.equal(slow.starts[1].at - slow.starts[0].at, 3000);
+});
+
+test('proxy queue: the same request waiting twice is sent once', async () => {
+  const { job, starts } = fakeQueue();
+  const [a, b] = await Promise.all([job('same', { client: 'x' }), job('same', { client: 'y' })]);
+  assert.equal(starts.length, 1);
+  assert.equal(a.body, 'same');
+  assert.equal(b.body, 'same');
+});
+
+test('proxy queue: a long line, a busy device and a 429 are turned away or slowed', async () => {
+  const { job, queue } = fakeQueue();
+  const waiting = [];
+  for (let i = 0; i < 8; i++) waiting.push(job(`k${i}`, { client: `c${i}` }));
+  const full = await job('late', { client: 'z' });
+  assert.equal(full.status, 503);
+  assert.ok(full.refused && full.retryAfter >= 8);
+  await Promise.all(waiting);
+  assert.equal(queue.load, 0);
+
+  const mine = fakeQueue({ perClient: 2 });
+  const two = [mine.job('m1'), mine.job('m2')];
+  const third = await mine.job('m3');
+  assert.equal(third.status, 429);
+  await Promise.all(two);
+  assert.equal((await mine.job('m4')).status, 200); // free again once answered
+
+  const minute = fakeQueue({ perMinute: 3 });
+  for (let i = 0; i < 3; i++) await minute.job(`p${i}`);
+  const over = await minute.job('p3');
+  assert.equal(over.status, 429);
+  assert.ok(over.retryAfter > 0 && over.retryAfter <= 60);
+
+  const slowed = fakeQueue();
+  await Promise.all([slowed.job('r1', { status: 429 }), slowed.job('r2', { client: 'b' })]);
+  assert.ok(slowed.starts[1].at - slowed.starts[0].at >= 5000);
 });
 
 for (const [name, fn] of tests) {

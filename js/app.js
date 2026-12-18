@@ -40,6 +40,7 @@ import {
   testOverpassServer,
 } from './routing.js';
 import { directionsLink, editLink, isShareUrl, viewLink } from './share.js';
+import { BusyError, CancelledError, upstream } from './upstream.js';
 import { createLibrary, exportRoutes, parseExport } from './library.js';
 import { suggestNames, uniqueName } from './naming.js';
 
@@ -441,6 +442,19 @@ function routingBusy() {
   return false;
 }
 
+/** Keys of the segments that follow paths now. */
+function followKeys() {
+  const keys = new Set();
+  for (let i = 1; i < state.points.length; i++) if (state.points[i].follow) keys.add(legKey(state.points[i - 1], state.points[i]));
+  return keys;
+}
+
+// Whether a segment of the route is being routed (not just dragged and yet to be asked for).
+function routingInFlight() {
+  for (const key of followKeys()) if (routes.get(key)?.status === 'pending') return true;
+  return false;
+}
+
 // The whole route as one line (waypoints plus any paths between them), where each waypoint
 // falls in it, and distances along it. Pending or failed segments are straight for now.
 let geom = { line: [], wpIndex: [], cum: [], wpCum: [], total: 0, key: '' };
@@ -496,11 +510,21 @@ function scheduleRouting() {
   };
   for (const run of runs) {
     if (engine === 'osrm') {
-      routeOsrm(run.points, mode)
-        .catch((err) => run.keys.map(() => failure(err)))
+      // Undone or moved before its turn: no request. Asked for again if it comes back.
+      const isWanted = () => {
+        const now = followKeys();
+        return run.keys.some((k) => now.has(k));
+      };
+      routeOsrm(run.points, mode, isWanted)
+        .catch((err) => (err instanceof CancelledError ? null : run.keys.map(() => failure(err))))
         .then((results) => {
-          results.forEach((r, k) => settle(run.keys[k], r));
-          routed(results);
+          if (results) {
+            results.forEach((r, k) => settle(run.keys[k], r));
+            return routed(results);
+          }
+          for (const key of run.keys) routes.delete(key);
+          if (isWanted()) scheduleRouting();
+          renderStats();
         });
     } else {
       run.keys.forEach((key, k) => {
@@ -593,7 +617,8 @@ async function waitForRouting(timeoutMs = 90000) {
 
 const ROUTING_CREDIT = {
   osrm: 'Routing: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS OSRM</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>',
-  local: 'Paths: OSM data via Overpass · <a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">Private.coffee privacy</a>',
+  local:
+    'Paths: OSM data via Overpass · <a href="https://overpass.private.coffee/#privacy" target="_blank" rel="noopener">Private.coffee privacy</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>',
 };
 let shownCredit = null;
 const followsAny = () => state.points.some((p, i) => i > 0 && p.follow);
@@ -971,6 +996,7 @@ function renderStats() {
     setStat('#stat-time', t.value, t.unit);
   }
   $('#route-btn-label').textContent = n ? `${dist.value} ${dist.unit}` : 'Route';
+  $('#routing-chip').hidden = !routingInFlight();
 }
 
 /* ---------- sidebar: waypoint list ---------- */
@@ -1685,9 +1711,9 @@ function setupSearch(el) {
     }
     message('Searching…');
     try {
-      // Nominatim's policy: one request per user action (no type-ahead), which this is.
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=${encodeURIComponent(navigator.language || 'en')}&q=${encodeURIComponent(q)}`;
-      const res = await fetch(url);
+      // Nominatim's policy: one request per user action (no type-ahead), which this is, and one a
+      // second from all users together, which the proxy keeps to (upstream.js).
+      const res = await upstream('nominatim', `/search?format=jsonv2&limit=6&accept-language=${encodeURIComponent(navigator.language || 'en')}&q=${encodeURIComponent(q.slice(0, 200))}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const places = await res.json();
       if (!places.length) return message('No places found.');
@@ -1712,6 +1738,7 @@ function setupSearch(el) {
       );
       results.hidden = false;
     } catch (err) {
+      if (err instanceof BusyError) return message('Search is busy. Try again in a moment.');
       console.warn(err);
       message('Search isn’t available right now.');
     }

@@ -76,10 +76,9 @@ or along OSM ways for walking, running, cycling or driving. You choose per route
 - **Map buttons**: + and − (hidden on touch screens, where pinching zooms) and Zoom to route; the
   pencil, with undo and redo under it; and your location.
 
-## Entirely client-side
+## Client-side, with one small proxy
 
-There is no server or account of its own, and no API key is needed. The site is static files,
-and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
+There is no account, and no API key is needed. The site is static files, and the route is encoded in the URL fragment (after the `#`), which browsers never send to a server.
 Saved routes are those same codes, kept in the browser's `localStorage`.
 A shared link's `?share` (before the `#`) only tells the page to open the route view-only.
 
@@ -93,19 +92,62 @@ than loaded wrong. Routed paths aren't stored: whoever opens the link routes the
 The full layout is at the top of [`js/codec.js`](js/codec.js). Links in the earlier readable
 `#r=…&n=…&t=…` format still open.
 
-The browser talks directly to these public services:
+The browser talks directly to these public services, except where noted:
 
 | What | Service |
 | --- | --- |
 | Map tiles | OpenStreetMap, OpenTopoMap, CyclOSM, OSM France (HOT), Esri World Imagery, Waymarked Trails |
 | Elevation | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS Open Data (Terrarium PNGs, decoded in a canvas) |
-| Place search | [Nominatim](https://nominatim.org), only when you press Enter in the search box |
-| Routing (OSRM) | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html): free, keyless, non-commercial, at most 1 request a second (the app queues them), with its credit and a "fix the map" link shown while in use |
+| Place search | [Nominatim](https://nominatim.org), only when you press Enter in the search box, through the proxy |
+| Routing (OSRM) | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html): free, keyless, non-commercial, at most 1 request a second, through the proxy, with its credit and a "fix the map" link shown while in use |
 | Routing (in-browser) | OSM ways from Overpass, tried in order: [Private.coffee](https://overpass.private.coffee/) ([privacy](https://overpass.private.coffee/#privacy)), [dresel.systems](https://ovp.dresel.systems/) (North America and Europe), [NextGIS](https://docs.nextgis.com/docs_ngcom/source/services.html#overpass) and [FairwayMapper](https://www.fairwaymapper.com/api-access) if you add your key, then overpass-api.de (50 a day per browser) |
 
 Elevation comes from a terrain model (SRTM, USGS 3DEP, GMTED and others), so it is approximate.
 Ascent and descent ignore changes under 3 m to filter out model noise. Distances are measured
 along the route: great-circle between points.
+
+### Request proxy
+
+Nominatim and FOSSGIS's OSRM each allow one request a second, and Nominatim counts every user of
+an app together ([its policy](https://operations.osmfoundation.org/policies/nominatim/): also no
+type-ahead search, no bulk or scheduled lookups, cached results, and the app must be able to
+switch services on request). A browser can only pace itself, so both go through a small
+Cloudflare Worker in [`proxy/`](proxy/) that queues them for everyone:
+
+- One queue per service, in a Durable Object: first come, first served, one request at a time,
+  each at least 1.1 s after the last. A request that would wait more than about 8 s is turned away
+  at once (HTTP 503 with `Retry-After`), and the app says the service is busy.
+- Answers are cached (OSRM a day, Nominatim a week), so the same search, or many people opening
+  the same shared route, costs the service one request. Identical requests in the queue share one.
+- One device may have 4 requests waiting and send 30 a minute to OSRM, 20 to Nominatim.
+- Upstream, it identifies itself as `MapTracer (+https://maptracer.app)`, with the calling site
+  as the referrer.
+- Only pages from `https://maptracer.app` and `https://thinkaliker.github.io` may use it; other
+  sites get a 403 with no CORS headers.
+- Paths mirror the services' own (`/v1/osrm/routed-foot/route/v1/driving/…`,
+  `/v1/nominatim/search?…`) and answers come back as the service sent them, marked with an
+  `X-MapTracer-Proxy` header (`upstream`, `cache` or `proxy` for its own errors).
+  `/v1/status` shows how many requests each queue holds.
+
+Where the proxy can't be reached (say a network blocks workers.dev), or `PROXY_URL` in
+[`js/upstream.js`](js/upstream.js) isn't set, the browser asks the services itself: one request
+every 2 s, shared by its tabs. It tries the proxy again after 10 minutes. Requests for segments
+undone or moved before their turn are dropped. Overpass isn't proxied: its limits are per IP
+address, which a proxy would pool, and keys you add stay in your browser.
+
+**Deploy it** (Cloudflare, free plan):
+
+1. **Workers & Pages → Create application → Workers → Import a repository**, pick this repo:
+   - Worker name: `maptracer-proxy` (the `name` in `proxy/wrangler.toml`)
+   - Root directory: `proxy`; build command: blank; deploy command: `npx wrangler deploy`
+   - Build watch paths, include: `proxy/*`; untick **Enable Preview Builds**
+2. Note its address, `https://maptracer-proxy.<your subdomain>.workers.dev`, and check
+   `/v1/status` answers there.
+3. Set `PROXY_URL` in `js/upstream.js` to that address and push.
+
+**Locally:** `cd proxy && npm install && cp .dev.vars.example .dev.vars && npx wrangler dev`,
+then set `PROXY_URL` to `http://127.0.0.1:8787`. `.dev.vars` can also point `UPSTREAM_OSRM` and
+`UPSTREAM_NOMINATIM` at a test server.
 
 ### In-browser routing and your own keys
 

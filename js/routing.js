@@ -2,7 +2,8 @@
 //
 //  osrm   FOSSGIS's public OSRM server (routing.openstreetmap.de), the one behind
 //         openstreetmap.org's own directions. No key. Its policy: non-commercial use, at most
-//         one request a second, attribution and a "fix the map" link.
+//         one request a second, attribution and a "fix the map" link. Requests go through
+//         MapTracer's proxy where it can be reached (upstream.js).
 //  local  Routing done in this page: the OSM ways around a segment are downloaded from Overpass
 //         and searched with A*. No routing server at all, but only practical for short segments.
 //
@@ -11,6 +12,7 @@
 // Walking and cycling times come from pace.js instead, which accounts for hills.
 
 import { clamp, haversine } from './geo.js';
+import { BusyError, CancelledError, upstream } from './upstream.js';
 
 export const ENGINES = {
   osrm: { label: 'OSRM', credit: 'Routing © OSRM, FOSSGIS' },
@@ -21,25 +23,11 @@ export const DEFAULT_ENGINE = 'osrm';
 export class RoutingError extends Error {}
 
 const RAD = Math.PI / 180;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- OSRM ---------- */
 
 const OSRM_PROFILE = { walk: 'foot', run: 'foot', bike: 'bike', car: 'car' };
 const OSRM_MAX_POINTS = 25;
-let osrmQueue = Promise.resolve();
-let osrmLast = 0;
-
-// Requests leave at most once every 1.1 s, page-wide, as the server's policy asks.
-function osrmTurn() {
-  const turn = osrmQueue.then(async () => {
-    const wait = osrmLast + 1100 - Date.now();
-    if (wait > 0) await sleep(wait);
-    osrmLast = Date.now();
-  });
-  osrmQueue = turn.catch(() => {});
-  return turn;
-}
 
 /** Google's encoded polyline at the given precision (OSRM's polyline6 is 1e6). */
 export function decodePolyline(str, precision = 1e6) {
@@ -71,14 +59,15 @@ function pushUnique(list, p) {
   if (!last || last.lat !== p.lat || last.lng !== p.lng) list.push(p);
 }
 
-async function osrmRequest(points, mode) {
-  await osrmTurn();
+async function osrmRequest(points, mode, isWanted) {
   const coords = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
-  const url = `https://routing.openstreetmap.de/routed-${OSRM_PROFILE[mode] || 'foot'}/route/v1/driving/${coords}?overview=false&steps=true&geometries=polyline6`;
+  const path = `/routed-${OSRM_PROFILE[mode] || 'foot'}/route/v1/driving/${coords}?overview=false&steps=true&geometries=polyline6`;
   let res;
   try {
-    res = await fetch(url);
-  } catch {
+    res = await upstream('osrm', path, { isWanted });
+  } catch (err) {
+    if (err instanceof CancelledError) throw err;
+    if (err instanceof BusyError) throw new RoutingError('The routing server is busy. Try again in a moment.');
     throw new RoutingError('The OSRM server couldn’t be reached.');
   }
   if (res.status === 429) throw new RoutingError('The OSRM server is busy. Try again in a moment.');
@@ -118,14 +107,16 @@ const cityOf = (tags) => tags['addr:city'] || tags['is_in:city'] || (tags.is_in 
  * Routes consecutive waypoints with OSRM: one request for up to 25 waypoints, split back into
  * one path per segment. Returns [{ path, seconds, names } | { error }] for each segment, where names
  * is { streets, cities }: meters along the segment by street (or trail) name, and by city.
+ * Throws CancelledError if `isWanted()` is false when a request's turn comes.
  */
-export async function routeOsrm(points, mode) {
+export async function routeOsrm(points, mode, isWanted = () => true) {
   const results = [];
   for (let start = 0; start < points.length - 1; start += OSRM_MAX_POINTS - 1) {
     const chunk = points.slice(start, start + OSRM_MAX_POINTS);
     try {
-      results.push(...(await osrmRequest(chunk, mode)));
+      results.push(...(await osrmRequest(chunk, mode, isWanted)));
     } catch (err) {
+      if (err instanceof CancelledError) throw err;
       if (chunk.length === 2 || !(err instanceof RoutingError)) {
         for (let i = 1; i < chunk.length; i++) results.push({ error: err.message });
         continue;
@@ -133,8 +124,9 @@ export async function routeOsrm(points, mode) {
       // One bad segment fails the whole request: route them one by one to find it.
       for (let i = 1; i < chunk.length; i++) {
         try {
-          results.push((await osrmRequest([chunk[i - 1], chunk[i]], mode))[0]);
+          results.push((await osrmRequest([chunk[i - 1], chunk[i]], mode, isWanted))[0]);
         } catch (e) {
+          if (e instanceof CancelledError) throw e;
           results.push({ error: e.message });
         }
       }
