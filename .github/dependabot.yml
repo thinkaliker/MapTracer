@@ -1,0 +1,18 @@
+# Dependabot version updates for the whole repo.
+#
+# The site itself (index.html, js/, css/) has no package manifest: Leaflet, Basecoat and
+# qrcode-generator are copied into vendor/ by hand, so Dependabot can't see them and they are
+# updated by hand.
+#
+# proxy/ is the Cloudflare Worker. Workers Builds deploys it from main whenever proxy/* changes,
+# so merging one of these pull requests redeploys the live proxy.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /proxy
+    schedule:
+      interval: monthly
+    # Wait a week after a release before proposing it, so a bad or hijacked version has time to be
+    # pulled before it reaches a deploy. Security updates ignore this.
+    cooldown:
+      default-days: 7
