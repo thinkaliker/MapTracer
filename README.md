@@ -193,10 +193,14 @@ the pull request. To change a version by hand, edit it there, then
 `cd vendor && npm ci --ignore-scripts && npm run copy` (`tools/vendor.mjs` lists the files taken
 from each package). The copy records each file's hash in `vendor/files.json`, and the tests fail if
 a file no longer matches or a version was changed without copying.
-Cloudflare Pages serves the `main` branch root at maptracer.app (no build command, output
-directory `/`), with a redirect rule sending `www` to the apex. GitHub Pages serves the same branch
-at `thinkaliker.github.io/MapTracer/`, for networks that block `.app` addresses; a banner at the
-top of its panel points to maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
+Cloudflare Pages serves the `main` branch root at maptracer.app (build command
+`node tools/stamp.mjs`, output directory `/`), with a redirect rule sending `www` to the apex.
+GitHub Pages serves the same files at `thinkaliker.github.io/MapTracer/`, published by
+`.github/workflows/pages.yml` (Settings → Pages → Source: GitHub Actions), for networks that block
+`.app` addresses. Both run `tools/stamp.mjs`, which writes `version.json` with the commit being
+deployed and its date; the last line of Help shows it, linked to the commit (run locally, there is
+no `version.json` and Help leaves the line out). On the GitHub Pages copy, a banner at the
+top of the panel points to maptracer.app with the open route. Browsers keep storage per address, so that copy has its own
 saved routes and settings; the banner says to move routes with Export all and Import. Links
 shared from the copy (copied, QR codes, images, GPX files) point to the copy, so they open on the
 same networks; a switch in its banner points them to maptracer.app instead. maptracer.app's own

@@ -23,6 +23,7 @@ import { mostlyInside, suggestNames, uniqueName } from '../js/naming.js';
 import { createLibrary, exportRoutes, parseExport } from '../js/library.js';
 import { Queue, parseRequest, refererFor } from '../proxy/src/core.js';
 import { FILES, sha256 } from './vendor.mjs';
+import { stamp } from './stamp.mjs';
 
 let passed = 0;
 const tests = [];
@@ -336,6 +337,15 @@ test('vendored libraries are the versions vendor/package.json pins, copied uncha
       assert.equal(sha256(new URL(`../vendor/${path}`, import.meta.url)), hash, `vendor/${path} differs from ${name} ${version}: ${again}`);
     }
   }
+});
+
+test('version stamp: the host’s commit, else none', () => {
+  const sha = 'a'.repeat(40);
+  assert.equal(stamp({ CF_PAGES_COMMIT_SHA: sha }).commit, sha);
+  assert.equal(stamp({ GITHUB_SHA: sha }).commit, sha);
+  assert.equal(stamp({ GITHUB_SHA: 'main' }), null);
+  // The service worker mustn't pre-cache it: it doesn't exist locally, and installing would fail.
+  assert.ok(!readFileSync(new URL('../sw.js', import.meta.url), 'utf8').includes('version.json'));
 });
 
 test('in-browser routing: walking takes the sidewalk, driving the road', async () => {

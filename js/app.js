@@ -2168,7 +2168,30 @@ for (const dialog of document.querySelectorAll('dialog')) {
     if (e.target === dialog || e.target.closest('[data-close]')) dialog.close();
   });
 }
-$('#help-btn').addEventListener('click', () => $('#help-dialog').showModal());
+$('#help-btn').addEventListener('click', () => {
+  $('#help-dialog').showModal();
+  showVersion();
+});
+
+// Help's last line: the commit this copy was deployed from, which the host writes into
+// version.json as it deploys (tools/stamp.mjs). Run locally there's none, and the line stays hidden.
+let version = null;
+async function showVersion() {
+  version ??= fetch('version.json', { cache: 'no-cache' })
+    .then((res) => (res.ok ? res.json() : null))
+    .catch(() => null);
+  const info = await version;
+  if (!/^[0-9a-f]{40}$/.test(info?.commit ?? '')) {
+    version = null; // try again next time, say once back online
+    return;
+  }
+  const link = $('#build-commit');
+  link.textContent = info.commit.slice(0, 7);
+  link.href = `https://github.com/thinkaliker/MapTracer/commit/${info.commit}`;
+  const t = Date.parse(info.date);
+  $('#build-date').textContent = Number.isFinite(t) ? `, ${whenText(t)}` : '';
+  $('#build-info').hidden = false;
+}
 
 function openSidebar(open) {
   $('#sidebar').classList.toggle('open', open);
