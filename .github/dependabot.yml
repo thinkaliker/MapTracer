@@ -1,18 +1,36 @@
-# Dependabot version updates for the whole repo.
-#
-# The site itself (index.html, js/, css/) has no package manifest: Leaflet, Basecoat and
-# qrcode-generator are copied into vendor/ by hand, so Dependabot can't see them and they are
-# updated by hand.
-#
-# proxy/ is the Cloudflare Worker. Workers Builds deploys it from main whenever proxy/* changes,
-# so merging one of these pull requests redeploys the live proxy.
+# Dependabot version updates for the whole repo. Every entry waits a week after a release before
+# proposing it, so a bad or hijacked version has time to be pulled before it reaches the site or the
+# proxy. Security updates ignore the wait and the schedule.
 version: 2
 updates:
+  # The site's libraries (Leaflet, Basecoat, qrcode-generator), copied into vendor/. Dependabot
+  # changes only vendor/package.json and its lockfile; .github/workflows/vendor.yml then copies the
+  # files and runs the tests. Minor and patch updates come in one pull request, so they don't
+  # conflict in the lockfile; major ones come alone. Merging redeploys the site.
+  - package-ecosystem: npm
+    directory: /vendor
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      libraries:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # proxy/ is the Cloudflare Worker. Workers Builds deploys it from main whenever proxy/* changes,
+  # so merging one of these redeploys the live proxy.
   - package-ecosystem: npm
     directory: /proxy
     schedule:
       interval: monthly
-    # Wait a week after a release before proposing it, so a bad or hijacked version has time to be
-    # pulled before it reaches a deploy. Security updates ignore this.
+    cooldown:
+      default-days: 7
+
+  # The actions in .github/workflows, pinned to commits.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
     cooldown:
       default-days: 7

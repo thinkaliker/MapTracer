@@ -1,0 +1,71 @@
+# Dependabot's pull requests for vendor/ change only package.json and its lockfile. This copies the
+# new versions into vendor/ and runs the tests on them; if they pass, it pushes the copied files to
+# the pull request, so merging it updates the site.
+name: Vendored libraries
+
+on:
+  pull_request:
+    paths:
+      - vendor/package.json
+      - vendor/package-lock.json
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      # Others' pull requests are tested as they are, so a missed copy fails.
+      - name: Copy the new versions into vendor/
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        working-directory: vendor
+        run: npm ci --ignore-scripts && npm run copy
+      - run: node tools/test.mjs
+
+  # The tests run the new library code, so they get no token that can write; this job, which can,
+  # runs none of it (npm ci --ignore-scripts, then only tools/vendor.mjs).
+  push:
+    needs: test
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Copy the new versions into vendor/
+        working-directory: vendor
+        run: npm ci --ignore-scripts && npm run copy
+      - name: Push them to the pull request
+        env:
+          BRANCH: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git add vendor
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            # [dependabot skip] lets Dependabot still rebase the pull request, dropping this commit;
+            # this workflow then runs again and adds it back.
+            git commit -m 'Copy the updated libraries into vendor/ [dependabot skip]'
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"
+          fi
+          # A push from a workflow starts no checks, so mark the new commit with this run's result.
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/$(git rev-parse HEAD)" -f state=success \
+            -f context='Vendored libraries / test' -f description='Tests passed on the copied files' \
+            -f target_url="$RUN_URL"

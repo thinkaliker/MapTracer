@@ -1,0 +1,13 @@
+{
+  "name": "maptracer-vendor",
+  "private": true,
+  "description": "The libraries copied into vendor/, pinned so Dependabot can update them. After changing a version: npm ci --ignore-scripts && npm run copy",
+  "scripts": {
+    "copy": "node ../tools/vendor.mjs"
+  },
+  "dependencies": {
+    "basecoat-css": "1.3.0",
+    "leaflet": "1.9.4",
+    "qrcode-generator": "2.0.4"
+  }
+}

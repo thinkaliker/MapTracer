@@ -22,6 +22,7 @@ import { directionsLink, editLink, isShareUrl, viewLink } from '../js/share.js';
 import { mostlyInside, suggestNames, uniqueName } from '../js/naming.js';
 import { createLibrary, exportRoutes, parseExport } from '../js/library.js';
 import { Queue, parseRequest, refererFor } from '../proxy/src/core.js';
+import { FILES, sha256 } from './vendor.mjs';
 
 let passed = 0;
 const tests = [];
@@ -319,6 +320,23 @@ const BLOCK = {
     way(13, [E, NE], { highway: 'footway', footway: 'crossing' }),
   ],
 };
+
+test('vendored libraries are the versions vendor/package.json pins, copied unchanged', () => {
+  const json = (path) => JSON.parse(readFileSync(new URL(`../vendor/${path}`, import.meta.url), 'utf8'));
+  const pins = json('package.json').dependencies;
+  const locked = json('package-lock.json').packages;
+  const copied = json('files.json');
+  assert.deepEqual(Object.keys(copied).sort(), Object.keys(pins).sort());
+  for (const [name, { version, files }] of Object.entries(copied)) {
+    assert.equal(locked[`node_modules/${name}`].version, pins[name], `${name}: package-lock.json`);
+    const again = `run npm ci --ignore-scripts && npm run copy in vendor/`;
+    assert.equal(version, pins[name], `${name} ${version} is copied but ${pins[name]} is pinned: ${again}`);
+    assert.deepEqual(Object.keys(files).sort(), Object.keys(FILES[name]).sort(), `${name}: ${again}`);
+    for (const [path, hash] of Object.entries(files)) {
+      assert.equal(sha256(new URL(`../vendor/${path}`, import.meta.url)), hash, `vendor/${path} differs from ${name} ${version}: ${again}`);
+    }
+  }
+});
 
 test('in-browser routing: walking takes the sidewalk, driving the road', async () => {
   globalThis.fetch = async () => new Response(JSON.stringify(BLOCK), { status: 200 });

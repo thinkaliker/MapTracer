@@ -180,13 +180,19 @@ No build step. Serve the folder and open it:
 
 ```sh
 python3 -m http.server 8000
-node tools/test.mjs   # unit tests: codec, geometry, timing, routing, naming, saved routes, PWA file list
+node tools/test.mjs   # unit tests: codec, geometry, timing, routing, naming, saved routes, PWA file list, vendored libraries
 ```
 
-Leaflet 1.9.4, [Basecoat](https://basecoatui.com) 1.3.0 (the prebuilt CSS, plus its core, toast
-and dropdown menu scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4
-(its ES module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat
-styles the controls; `css/style.css` sets the theme and lays out the map, list and profile.
+Leaflet, [Basecoat](https://basecoatui.com) (the prebuilt CSS, plus its core, toast and dropdown
+menu scripts) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (its ES
+module) are vendored in `vendor/`, so the app needs no CDN and works offline. Basecoat styles the
+controls; `css/style.css` sets the theme and lays out the map, list and profile.
+`vendor/package.json` pins their versions, for Dependabot: on its pull requests,
+`.github/workflows/vendor.yml` copies the new files in and runs the tests, then pushes the files to
+the pull request. To change a version by hand, edit it there, then
+`cd vendor && npm ci --ignore-scripts && npm run copy` (`tools/vendor.mjs` lists the files taken
+from each package). The copy records each file's hash in `vendor/files.json`, and the tests fail if
+a file no longer matches or a version was changed without copying.
 Cloudflare Pages serves the `main` branch root at maptracer.app (no build command, output
 directory `/`), with a redirect rule sending `www` to the apex. GitHub Pages serves the same branch
 at `thinkaliker.github.io/MapTracer/`, for networks that block `.app` addresses; a banner at the
