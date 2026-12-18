@@ -225,4 +225,4 @@ the app needs offline, add it to its `SHELL` list (the tests check every entry e
   icons adapted from [Lucide](https://lucide.dev) (ISC)
 - QR Code is a registered trademark of DENSO WAVE INCORPORATED
 
-Made by Adam (and AI).
+Made by Adam (and AI). Contact: [hi@maptracer.app](mailto:hi@maptracer.app)
