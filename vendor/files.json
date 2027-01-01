@@ -1,10 +1,10 @@
 {
   "basecoat-css": {
-    "version": "1.4.5",
+    "version": "1.5.2",
     "files": {
-      "basecoat/basecoat.cdn.min.css": "6ed435a8049f26e807b836dd5090f1ba2db58a3d2728471d9a96d7788d8a8ffd",
-      "basecoat/basecoat.min.js": "da5bf06b4db5404c735182453625b2b92c41cf2f2075e5de025d055598b44770",
-      "basecoat/dropdown-menu.min.js": "e3bd0868cce15a1c51f03a814288a586279ed8cb8f59708aef794ce2c7f986df",
+      "basecoat/basecoat.cdn.min.css": "9a833021fbf975c646535497515c0eb5d20fb0fefd957c7bd99720017a967cac",
+      "basecoat/basecoat.min.js": "3a6f4b0c2dde6643015aa94eb9dcafdc28d1322ebf65bdfc06c95e154dc66f46",
+      "basecoat/dropdown-menu.min.js": "98ed89f51d8a1592e34a3de7905ea5e22b76bd549df7a17a1b99934b68eb482b",
       "basecoat/toast.min.js": "b1ef476008d8609e39ed148127c19dcfd972807beeebf7521ae8e679d48b847b",
       "basecoat/LICENSE.md": "160a6cea26ff1931297957499ab739e94c4bc79ecea18b490c9f533fa76ace78"
     }
